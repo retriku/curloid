@@ -1,27 +1,63 @@
 # Curloid
 
-A command-line tool for sending HTTP requests and reusing saved URL templates.
+Curloid is a Python CLI for previewing and sending HTTP GET requests. Put variables in a URL once, then change their values at the command line. Curloid encodes each value so a slash in a user ID stays inside one path segment and an ampersand in a search term stays inside one query value.
 
-## Preview a request
+## Quickstart
 
-From the repository root, use Python 3.11 or newer. The preview prints the resolved URL without sending a request.
+Use Python 3.11 or newer. Curloid uses only the standard library. Run these commands in a POSIX shell.
 
 ```sh
-python3 -m curloid run 'https://example.com/users/{id}?q={term}' --var id=a/b --var 'term=tea & cake' --dry-run
+git clone https://github.com/retriku/curloid.git
+cd curloid
+python3 -m curloid run --help
 ```
 
-Expected output is `https://example.com/users/a%2Fb?q=tea%20%26%20cake`.
+Preview the URL locally. The `--dry-run` flag prevents any network request.
 
-Use placeholders in paths and query values. Names start with an ASCII letter or underscore and may also contain digits and hyphens. Supply each name once, even if it appears several times. Pass raw values so Curloid can encode them. Existing percent escapes in the template stay intact.
+```sh
+python3 -m curloid run 'https://example.com/users/{id}?q={term}' \
+  --var 'id=a/b' --var 'term=tea & cake' --dry-run
+```
 
-The preview and your shell history can show variable values. Avoid secrets in examples. Saved requests are still under development.
+```text
+https://example.com/users/a%2Fb?q=tea%20%26%20cake
+```
 
 ## Send a GET request
 
-Remove `--dry-run` to send the request. For example, with a local server listening on port 8000, run the following command.
+Try it against a disposable local server. In a separate terminal, serve an empty directory on loopback.
 
 ```sh
-python3 -m curloid run 'http://127.0.0.1:8000/?q={term}' --var 'term=tea & cake' --timeout 5
+python3 -m http.server 8000 --bind 127.0.0.1 --directory "$(mktemp -d)"
 ```
 
-Curloid writes the response body to stdout and the HTTP status to stderr. HTTP errors (400 and above) preserve the body and exit with status 1. Connection failures also exit with status 1. Invalid input exits with status 2. Curloid verifies HTTPS certificates and returns redirects without following them. The default socket timeout is 10 seconds per blocking operation.
+From the Curloid checkout, omit `--dry-run` to send the request. You should see `HTTP 200` and an HTML directory listing. Stop the server with Ctrl+C.
+
+```sh
+python3 -m curloid run 'http://127.0.0.1:8000/?q={term}' \
+  --var 'term=tea & cake' --timeout 5
+```
+
+## URL variables
+
+- Use an absolute HTTP or HTTPS URL. Place `{name}` in a path or query value. Keep the host, scheme and query keys fixed.
+- Start names with an ASCII letter or underscore. Subsequent characters may also include digits and hyphens.
+- Supply each name once with `--var 'name=value'`, even if it appears more than once. Missing, duplicate and unexpected names produce errors.
+- Pass raw values. Existing percent escapes in the template stay intact. Quote the template so your shell preserves braces and ampersands.
+- Avoid secrets in URLs. Previews and shell history can reveal them. Embedded credentials are rejected.
+
+## Output and exit codes
+
+Curloid writes the response body to stdout and the HTTP status to stderr, so you can redirect the body to a file. HTTPS certificates are verified. Redirects are returned without following them. The default socket timeout is 10 seconds per blocking operation.
+
+| Exit | Meaning |
+| --- | --- |
+| 0 | Preview succeeded or HTTP status was below 400 |
+| 1 | Connection failed or the server returned HTTP 400 or above. HTTP error bodies are preserved. |
+| 2 | Invalid input or command usage |
+
+## Development
+
+Saved requests are [in development](https://github.com/retriku/curloid/issues/4). The `save`, `list` and `delete` commands are placeholders.
+
+Run `python3 -m unittest discover -v` from the repository root. Tests use local servers and require loopback access. See [CONTRIBUTING.md](CONTRIBUTING.md) for module interfaces.

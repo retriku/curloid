@@ -23,6 +23,18 @@ python3 -m curloid run 'https://example.com/users/{id}?q={term}' \
 https://example.com/users/a%2Fb?q=tea%20%26%20cake
 ```
 
+To try a saved request, use a temporary database in a subshell. Your regular saved requests stay untouched. The example uses a placeholder host, so leave `--dry-run` in place until you substitute a real API host.
+
+```sh
+(
+  export CURLOID_DB="$(mktemp -d)/requests.sqlite3"
+  python3 -m curloid save user 'https://api.example.com/users/{id}?lang={lang}'
+  python3 -m curloid run --saved user --var id=42 --var lang=en --dry-run
+)
+```
+
+The preview prints `https://api.example.com/users/42?lang=en`. Your shell may retain command arguments in its history, including values supplied with `--var`.
+
 ## Send a GET request
 
 Try it against a disposable local server. In a separate terminal, serve an empty directory on loopback.
@@ -40,15 +52,18 @@ python3 -m curloid run 'http://127.0.0.1:8000/?q={term}' \
 
 ## Save and reuse a request
 
-Save the template once and supply new values each time. Saving validates the template offline. Remove `--dry-run` when you want to send it.
+Save the template once and supply new values each time. Saving validates the template offline. Remove `--dry-run` when you want to send it. This example uses a separate database because it replaces and deletes the sample request.
 
 ```sh
-python3 -m curloid save user 'https://example.com/users/{id}?q={term}'
-python3 -m curloid list
-python3 -m curloid run --saved user --var id=42 --var 'term=tea & cake' --dry-run
-python3 -m curloid save user 'https://example.com/users/{id}' --replace
-python3 -m curloid run --saved user --var id=73 --dry-run
-python3 -m curloid delete user
+(
+  export CURLOID_DB="$(mktemp -d)/requests.sqlite3"
+  python3 -m curloid save user 'https://example.com/users/{id}?q={term}'
+  python3 -m curloid list
+  python3 -m curloid run --saved user --var id=42 --var 'term=tea & cake' --dry-run
+  python3 -m curloid save user 'https://example.com/users/{id}' --replace
+  python3 -m curloid run --saved user --var id=73 --dry-run
+  python3 -m curloid delete user
+)
 ```
 
 Names must be nonblank and fit on one line. The list is sorted by name. Reusing an existing name requires `--replace`.

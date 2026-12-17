@@ -1,0 +1,88 @@
+"""Exercise the CLI in fresh processes with an isolated database and server."""
+
+import os
+import sqlite3
+import subprocess
+import sys
+import tempfile
+import threading
+import unittest
+from contextlib import closing
+from http.server import BaseHTTPRequestHandler, HTTPServer
+from pathlib import Path
+from unittest.mock import patch
+
+
+class RecordingHandler(BaseHTTPRequestHandler):
+    def do_GET(self):
+        self.server.targets.append(self.path)
+        self.send_response(404 if self.path == "/missing" else 200)
+        self.end_headers()
+        self.wfile.write(self.path.encode("ascii"))
+
+    def log_message(self, *args):
+        pass
+
+
+class WorkflowTest(unittest.TestCase):
+    def setUp(self):
+        directory = self.enterContext(tempfile.TemporaryDirectory())
+        self.db = Path(directory) / "requests.sqlite3"
+        # Avoid reverse DNS during server setup.
+        with patch("socket.getfqdn", return_value="localhost"):
+            server = self.enterContext(HTTPServer(("127.0.0.1", 0), RecordingHandler))
+        self.base = f"http://127.0.0.1:{server.server_port}"
+        self.targets = server.targets = []
+        thread = threading.Thread(target=server.serve_forever, args=(0.05,), daemon=True)
+        thread.start()
+        self.addCleanup(thread.join)
+        self.addCleanup(server.shutdown)
+
+    def cli(self, *args, status=0):
+        result = subprocess.run(
+            [sys.executable, "-m", "curloid", *args],
+            env={**os.environ, "CURLOID_DB": str(self.db)},
+            capture_output=True,
+            timeout=10,
+        )
+        self.assertEqual(result.returncode, status, result.stderr)
+        return result
+
+    def test_reuse_template_across_processes(self):
+        template = self.base + "/users/{id}?lang={lang}"
+        self.cli("save", "user", template)
+        self.assertEqual(self.cli("list").stdout, b"user\n")
+        self.assertEqual(self.targets, [])
+
+        for user, lang, target in (
+            ("42", "en", "/users/42?lang=en"),
+            ("a/b", "fr & en", "/users/a%2Fb?lang=fr%20%26%20en"),
+        ):
+            result = self.cli("run", "--saved", "user", "--var", f"id={user}",
+                              "--var", f"lang={lang}")
+            self.assertEqual(result.stdout, target.encode("ascii"))
+            self.assertEqual(result.stderr, b"HTTP 200\n")
+        self.assertEqual(self.targets, ["/users/42?lang=en", "/users/a%2Fb?lang=fr%20%26%20en"])
+        with closing(sqlite3.connect(self.db)) as db:
+            rows = db.execute("SELECT name, template FROM requests").fetchall()
+        self.assertEqual(rows, [("user", template)])
+
+    def test_missing_variable_and_deleted_name_never_send(self):
+        self.cli("save", "user", self.base + "/users/{id}")
+        missing = self.cli("run", "--saved", "user", status=2)
+        self.assertIn(b"Missing variables: id", missing.stderr)
+        self.cli("delete", "user")
+        deleted = self.cli("run", "--saved", "user", "--var", "id=42", status=1)
+        self.assertIn(b"Unknown request", deleted.stderr)
+        self.assertEqual(self.cli("list").stdout, b"")
+        self.assertEqual(self.targets, [])
+
+    def test_plain_url_and_http_error(self):
+        success = self.cli("run", self.base + "/plain?x=1")
+        self.assertEqual(success.stdout, b"/plain?x=1")
+        self.assertEqual(success.stderr, b"HTTP 200\n")
+        failure = self.cli("run", self.base + "/missing", status=1)
+        self.assertEqual(failure.stdout, b"/missing")
+        self.assertEqual(failure.stderr, b"HTTP 404\n")
+        self.assertEqual(self.targets, ["/plain?x=1", "/missing"])
+        self.assertFalse(self.db.exists())

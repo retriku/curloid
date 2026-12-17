@@ -5,13 +5,14 @@ import os
 import sys
 from pathlib import Path
 
-from .http_client import get
+from .http_client import get, validate_timeout
 from .models import StorageError, TransportError, ValidationError
 from .store import Store
 from .templates import resolve, validate
 
 
 def _run(args: argparse.Namespace, store: Store) -> None:
+    validate_timeout(args.timeout)
     values = {}
     for assignment in args.var:
         name, sep, value = assignment.partition("=")
@@ -35,24 +36,26 @@ def _run(args: argparse.Namespace, store: Store) -> None:
 
 def main() -> None:
     parser = argparse.ArgumentParser(
-        prog="curloid", description="Send GET requests and reuse URL templates."
+        prog="curloid", allow_abbrev=False, description="Send GET requests and reuse URL templates."
     )
-    parser.add_argument("--db", type=Path, default=os.getenv("CURLOID_DB"),
-                        help="Override the saved request database file (or set CURLOID_DB)")
+    parser.add_argument(
+        "--db", type=Path, default=os.getenv("CURLOID_DB"),
+        help="Override the saved request database file (or set CURLOID_DB)",
+    )
     commands = parser.add_subparsers(dest="command", required=True)
-    run = commands.add_parser("run", help="Send or preview a GET request")
+    run = commands.add_parser("run", allow_abbrev=False, help="Send or preview a GET request")
     source = run.add_mutually_exclusive_group(required=True)
     source.add_argument("url", metavar="URL", nargs="?")
     source.add_argument("--saved", metavar="NAME", help="Use a saved template")
     run.add_argument("--var", action="append", default=[], metavar="NAME=VALUE")
     run.add_argument("--timeout", type=float, default=10, help="Timeout in seconds (default 10)")
     run.add_argument("--dry-run", action="store_true", help="Print the URL without sending")
-    save = commands.add_parser("save", help="Save a named URL template")
+    save = commands.add_parser("save", allow_abbrev=False, help="Save a named URL template")
     save.add_argument("name", metavar="NAME")
     save.add_argument("url", metavar="URL")
     save.add_argument("--replace", action="store_true", help="Overwrite an existing name")
-    commands.add_parser("list", help="List saved request names")
-    delete = commands.add_parser("delete", help="Delete a saved request")
+    commands.add_parser("list", allow_abbrev=False, help="List saved request names")
+    delete = commands.add_parser("delete", allow_abbrev=False, help="Delete a saved request")
     delete.add_argument("name", metavar="NAME")
     args = parser.parse_args()
     store = Store(args.db or Path.home() / ".curloid" / "requests.sqlite3")

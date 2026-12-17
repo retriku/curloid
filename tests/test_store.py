@@ -1,0 +1,80 @@
+import os
+import sqlite3
+import subprocess
+import sys
+import tempfile
+import unittest
+from contextlib import closing
+from pathlib import Path
+
+from curloid.models import StorageError
+from curloid.store import Store
+
+
+TEMPLATE = "https://example.org/users/{id}"
+
+
+class StoreTest(unittest.TestCase):
+    def setUp(self):
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        self.path = Path(directory.name) / "nested" / "test.sqlite3"
+        self.store = Store(self.path)
+
+    def test_reopen_and_delete(self):
+        self.assertEqual(self.store.names(), [])
+        self.store.save("z", TEMPLATE)
+        self.store.save("a's request", TEMPLATE)
+        reopened = Store(self.path)
+        self.assertEqual(reopened.names(), ["a's request", "z"])
+        self.assertEqual(reopened.load("a's request"), TEMPLATE)
+        reopened.delete("a's request")
+        self.assertEqual(self.store.names(), ["z"])
+        for method in (self.store.load, self.store.delete):
+            with self.assertRaisesRegex(StorageError, "Unknown request"):
+                method("a's request")
+
+    def test_invalid_names(self):
+        for name in ("", "  ", "\t", "two\nlines", "name\r"):
+            with self.subTest(name=name), self.assertRaises(StorageError):
+                self.store.save(name, TEMPLATE)
+
+    def test_replacement_is_explicit(self):
+        self.store.save("user", TEMPLATE)
+        with self.assertRaisesRegex(StorageError, "--replace"):
+            self.store.save("user", "https://example.org")
+        self.assertEqual(self.store.load("user"), TEMPLATE)
+        self.store.save("user", "https://example.org", replace=True)
+        self.assertEqual(self.store.load("user"), "https://example.org")
+
+    def test_failed_write_preserves_previous_entry(self):
+        self.store.save("user", TEMPLATE)
+        with closing(sqlite3.connect(self.path)) as db:
+            db.execute(
+                "CREATE TRIGGER reject_update AFTER UPDATE ON requests "
+                "BEGIN SELECT RAISE(FAIL, 'test failure'); END"
+            )
+        with self.assertRaisesRegex(StorageError, "test failure"):
+            self.store.save("user", "https://example.org", replace=True)
+        self.assertEqual(Store(self.path).load("user"), TEMPLATE)
+
+    def cli(self, *args, status=0):
+        result = subprocess.run(
+            [sys.executable, "-m", "curloid", *args],
+            env={**os.environ, "CURLOID_DB": str(self.path)},
+            capture_output=True, text=True, timeout=5,
+        )
+        self.assertEqual(result.returncode, status, result.stderr)
+        return result
+
+    def test_separate_cli_sessions(self):
+        self.cli("save", "user", TEMPLATE)
+        self.assertEqual(self.cli("list").stdout, "user\n")
+        self.assertEqual(self.cli("--db", str(self.path.parent / "other.db"), "list").stdout, "")
+        self.cli("save", "user", "ftp://example.org", "--replace", status=2)
+        result = self.cli("run", "--saved", "user", "--var", "id=runtime/value", "--dry-run")
+        self.assertEqual(result.stdout, "https://example.org/users/runtime%2Fvalue\n")
+        self.assertNotIn(b"runtime", self.path.read_bytes())
+        self.assertEqual(self.store.load("user"), TEMPLATE)
+        self.cli("delete", "user")
+        self.assertIn("Unknown request", self.cli("run", "--saved", "user", status=1).stderr)

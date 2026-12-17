@@ -10,13 +10,17 @@ from .models import Response, TransportError, ValidationError
 from .templates import validate
 
 
+def validate_timeout(timeout: float) -> None:
+    if not math.isfinite(timeout) or timeout <= 0:
+        raise ValidationError("Timeout must be a positive, finite number of seconds")
+
+
 def get(url: str, timeout: float = 10) -> Response:
     """Perform one GET with a per-operation timeout, without following redirects."""
     validate(url)
     if "{" in url:
         raise ValidationError("Resolve URL variables before sending")
-    if not math.isfinite(timeout) or timeout <= 0:
-        raise ValidationError("Timeout must be a positive, finite number of seconds")
+    validate_timeout(timeout)
 
     parts = urlsplit(url)
     if parts.scheme == "https":

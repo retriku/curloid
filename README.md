@@ -1,3 +1,17 @@
 # Curloid
 
 A command-line tool for sending HTTP requests and reusing saved URL templates.
+
+## Preview a request
+
+From the repository root, use Python 3.11 or newer. The preview prints the resolved URL without sending a request.
+
+```sh
+python3 -m curloid run 'https://example.com/users/{id}?q={term}' --var id=a/b --var 'term=tea & cake' --dry-run
+```
+
+Expected output is `https://example.com/users/a%2Fb?q=tea%20%26%20cake`.
+
+Use placeholders in paths and query values. Names start with an ASCII letter or underscore and may also contain digits and hyphens. Supply each name once, even if it appears several times. Pass raw values so Curloid can encode them. Existing percent escapes in the template stay intact.
+
+The preview and your shell history can show variable values. Avoid secrets in examples. Sending and saved requests are still under development.

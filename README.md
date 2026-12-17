@@ -38,6 +38,23 @@ python3 -m curloid run 'http://127.0.0.1:8000/?q={term}' \
   --var 'term=tea & cake' --timeout 5
 ```
 
+## Save and reuse a request
+
+Save the template once and supply new values each time. Saving validates the template offline. Remove `--dry-run` when you want to send it.
+
+```sh
+python3 -m curloid save user 'https://example.com/users/{id}?q={term}'
+python3 -m curloid list
+python3 -m curloid run --saved user --var id=42 --var 'term=tea & cake' --dry-run
+python3 -m curloid save user 'https://example.com/users/{id}' --replace
+python3 -m curloid run --saved user --var id=73 --dry-run
+python3 -m curloid delete user
+```
+
+Names must be nonblank and fit on one line. The list is sorted by name. Reusing an existing name requires `--replace`.
+
+Curloid stores names and original templates in `~/.curloid/requests.sqlite3`. Literal values in templates persist in plain text. Runtime variables and responses are never saved. Set `CURLOID_DB` to a separate SQLite file for testing, or pass `--db PATH` before the command to override both the environment and default path.
+
 ## URL variables
 
 - Use an absolute HTTP or HTTPS URL. Place `{name}` in a path or query value. Keep the host, scheme and query keys fixed.
@@ -52,12 +69,10 @@ Curloid writes the response body to stdout and the HTTP status to stderr, so you
 
 | Exit | Meaning |
 | --- | --- |
-| 0 | Preview succeeded or HTTP status was below 400 |
-| 1 | Connection failed or the server returned HTTP 400 or above. HTTP error bodies are preserved. |
+| 0 | Storage operation or preview succeeded or HTTP status was below 400 |
+| 1 | Storage or connection failed, or the server returned HTTP 400 or above. HTTP error bodies are preserved. |
 | 2 | Invalid input or command usage |
 
 ## Development
-
-Saved requests are [in development](https://github.com/retriku/curloid/issues/4). The `save`, `list` and `delete` commands are placeholders.
 
 Run `python3 -m unittest discover -v` from the repository root. Tests use local servers and require loopback access. See [CONTRIBUTING.md](CONTRIBUTING.md) for module interfaces.

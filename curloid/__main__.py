@@ -1,52 +1,76 @@
 """Command-line entry point for Curloid."""
 
 import argparse
+import os
 import sys
+from pathlib import Path
 
 from .http_client import get
-from .models import TransportError, ValidationError
-from .templates import resolve
+from .models import StorageError, TransportError, ValidationError
+from .store import Store
+from .templates import resolve, validate
+
+
+def _run(args: argparse.Namespace, store: Store) -> None:
+    values = {}
+    for assignment in args.var:
+        name, sep, value = assignment.partition("=")
+        if not name or not sep:
+            raise ValidationError("Expected --var NAME=VALUE")
+        if name in values:
+            raise ValidationError(f"Duplicate variable: {name}")
+        values[name] = value
+
+    template = store.load(args.saved) if args.saved is not None else args.url
+    url = resolve(template, values)
+    if args.dry_run:
+        print(url)
+        return
+    response = get(url, timeout=args.timeout)
+    print(f"HTTP {response.status}", file=sys.stderr)
+    sys.stdout.buffer.write(response.body_bytes)
+    if response.status >= 400:
+        raise SystemExit(1)
 
 
 def main() -> None:
     parser = argparse.ArgumentParser(
         prog="curloid", description="Send GET requests and reuse URL templates."
     )
+    parser.add_argument("--db", type=Path, default=os.getenv("CURLOID_DB"),
+                        help="Override the saved request database file (or set CURLOID_DB)")
     commands = parser.add_subparsers(dest="command", required=True)
     run = commands.add_parser("run", help="Send or preview a GET request")
-    run.add_argument("url", metavar="URL")
+    source = run.add_mutually_exclusive_group(required=True)
+    source.add_argument("url", metavar="URL", nargs="?")
+    source.add_argument("--saved", metavar="NAME", help="Use a saved template")
     run.add_argument("--var", action="append", default=[], metavar="NAME=VALUE")
     run.add_argument("--timeout", type=float, default=10, help="Timeout in seconds (default 10)")
     run.add_argument("--dry-run", action="store_true", help="Print the URL without sending")
-    commands.add_parser("save", help="Save a named URL template")
+    save = commands.add_parser("save", help="Save a named URL template")
+    save.add_argument("name", metavar="NAME")
+    save.add_argument("url", metavar="URL")
+    save.add_argument("--replace", action="store_true", help="Overwrite an existing name")
     commands.add_parser("list", help="List saved request names")
-    commands.add_parser("delete", help="Delete a saved request")
+    delete = commands.add_parser("delete", help="Delete a saved request")
+    delete.add_argument("name", metavar="NAME")
     args = parser.parse_args()
-    if args.command == "run":
-        values = {}
-        for assignment in args.var:
-            name, sep, value = assignment.partition("=")
-            if not name or not sep:
-                run.error("Expected --var NAME=VALUE")
-            if name in values:
-                run.error(f"Duplicate variable: {name}")
-            values[name] = value
-        try:
-            url = resolve(args.url, values)
-            if args.dry_run:
-                print(url)
-                return
-            response = get(url, timeout=args.timeout)
-        except ValidationError as error:
-            run.error(str(error))
-        except TransportError as error:
-            parser.exit(1, f"curloid: {error}\n")
-        print(f"HTTP {response.status}", file=sys.stderr)
-        sys.stdout.buffer.write(response.body_bytes)
-        if response.status >= 400:
-            raise SystemExit(1)
-        return
-    parser.error(f"{args.command} is not implemented yet")
+    store = Store(args.db or Path.home() / ".curloid" / "requests.sqlite3")
+    try:
+        if args.command == "save":
+            validate(args.url)
+            store.save(args.name, args.url, replace=args.replace)
+        elif args.command == "list":
+            for name in store.names():
+                print(name)
+        elif args.command == "delete":
+            store.delete(args.name)
+        else:
+            _run(args, store)
+    except ValidationError as error:
+        parser.error(str(error))
+    except (TransportError, StorageError) as error:
+        parser.exit(1, f"curloid: {error}\n")
 
 
 if __name__ == "__main__":

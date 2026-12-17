@@ -1,0 +1,97 @@
+import ssl
+import subprocess
+import sys
+import threading
+import time
+import unittest
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from unittest.mock import patch
+
+from curloid.http_client import get
+from curloid.models import Response, TransportError, ValidationError
+
+
+class Handler(BaseHTTPRequestHandler):
+    def do_GET(self):
+        self.server.paths.append(self.path)
+        if self.path == "/slow":
+            time.sleep(0.2)
+            return
+        status = {"/missing": 404, "/error": 500}.get(self.path, 200)
+        self.send_response(status)
+        self.end_headers()
+        self.wfile.write(b"body\x00\xff")
+
+    def log_message(self, *args):
+        pass
+
+
+class TransportTest(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        # Skip the HTTP server's reverse DNS lookup to keep the suite offline.
+        with patch("socket.getfqdn", return_value="localhost"):
+            server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+        cls.addClassCleanup(server.server_close)
+        cls.base = f"http://127.0.0.1:{server.server_port}"
+        cls.paths = server.paths = []
+        thread = threading.Thread(target=server.serve_forever, daemon=True)
+        thread.start()
+        cls.addClassCleanup(thread.join)
+        cls.addClassCleanup(server.shutdown)
+
+    def test_exact_target(self):
+        path = "/users/a%2Fb?q=tea%20%26%20cake&q=2"
+        self.assertEqual(get(self.base + path + "#local"), Response(200, b"body\x00\xff"))
+        self.assertEqual(self.paths[-1], path)
+
+    def test_http_errors_preserve_body(self):
+        for path, code in (("/missing", 404), ("/error", 500)):
+            with self.subTest(path=path):
+                self.assertEqual(get(self.base + path), Response(code, b"body\x00\xff"))
+
+    def test_timeout(self):
+        with self.assertRaisesRegex(TransportError, "timed out"):
+            get(self.base + "/slow", timeout=0.05)
+
+    def test_cli(self):
+        for path, code in (("/ok", 200), ("/missing", 404), ("/error", 500)):
+            with self.subTest(path=path):
+                result = subprocess.run(
+                    [sys.executable, "-m", "curloid", "run", self.base + "/{id}",
+                     "--var", "id=" + path[1:], "--timeout", "2"],
+                    capture_output=True, timeout=5,
+                )
+                self.assertEqual(result.returncode, int(code >= 400))
+                self.assertEqual(result.stdout, b"body\x00\xff")
+                self.assertEqual(result.stderr, f"HTTP {code}\n".encode())
+
+    def test_preview_stays_offline(self):
+        before = len(self.paths)
+        subprocess.run(
+            [sys.executable, "-m", "curloid", "run", self.base, "--dry-run"],
+            capture_output=True, check=True, timeout=5,
+        )
+        self.assertEqual(len(self.paths), before)
+
+
+class FailureTest(unittest.TestCase):
+    @patch("curloid.http_client.HTTPSConnection")
+    def test_tls_and_connection_errors(self, connection):
+        for failure in (ssl.SSLError("secret"), ConnectionRefusedError("secret")):
+            with self.subTest(failure=failure):
+                connection.return_value.request.side_effect = failure
+                with self.assertRaises(TransportError) as error:
+                    get("https://example.org/secret")
+                connection.assert_called_with("example.org", None, timeout=10)
+                self.assertNotIn("secret", str(error.exception))
+                self.assertNotIn("example.org", str(error.exception))
+                connection.return_value.close.assert_called()
+
+    def test_invalid_input(self):
+        for url in ("file:///tmp/test", "ftp://example.org", "https://example.org/{x}"):
+            with self.assertRaises(ValidationError):
+                get(url)
+        for timeout in (0, -1, float("inf"), float("nan")):
+            with self.assertRaises(ValidationError):
+                get("http://example.org", timeout)

@@ -1,0 +1,25 @@
+# Curloid development
+
+Use Python 3.11 or newer. The project uses only the standard library. Run these commands from the repository root.
+
+```sh
+python -m curloid --help
+python -m unittest discover
+```
+
+Issue #1 provides help and interface stubs. The CLI reports an error for unfinished commands. Each module owner adds unit tests alongside the implementation.
+
+| Owner | Issues | Responsibility |
+| --- | --- | --- |
+| A | #1, #5 | CLI entry point, shared models, smoke tests and command dispatch |
+| B | #2 | URL templates in `curloid/templates.py` |
+| C | #3 | GET requests in `curloid/http_client.py` |
+| D | #4 | SQLite persistence in `curloid/store.py` |
+| E | #6 | End-to-end tests and README quickstart |
+
+## Shared interfaces
+
+- `templates.validate(template)` checks an HTTP(S) template offline. It returns None on success. `templates.resolve(template, values)` validates and encodes substitutions in path segments and query values. Both raise `ValidationError` on invalid input.
+- `http_client.get(url, timeout=10)` takes a resolved URL and a timeout in seconds. Return `Response(status, body_bytes)` even for HTTP errors. Reject unsupported schemes with `ValidationError` and report network failures with `TransportError`.
+- `Store(path)` takes a database filename. `save(name, template, replace=False)` stores the original template. `load(name)` returns it, `names()` returns sorted names and `delete(name)` removes one entry. Report blank names, unintended overwrites, missing entries and database failures with `StorageError`.
+- All three errors inherit from `CurloidError` in `curloid/models.py`. The CLI handles these failures and presents their messages on stderr.

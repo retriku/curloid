@@ -75,6 +75,18 @@ class TransportTest(unittest.TestCase):
         self.assertEqual(len(self.paths), before)
 
 
+class IPv6Test(unittest.TestCase):
+    @patch("curloid.http_client.HTTPConnection")
+    def test_http_default_port(self, connection):
+        get("http://[::1]/")
+        connection.assert_called_once_with("::1", 80, timeout=10)
+
+    @patch("curloid.http_client.HTTPSConnection")
+    def test_https_default_port(self, connection):
+        get("https://[::1]/")
+        connection.assert_called_once_with("::1", 443, timeout=10)
+
+
 class FailureTest(unittest.TestCase):
     @patch("curloid.http_client.HTTPSConnection")
     def test_tls_and_connection_errors(self, connection):
@@ -83,7 +95,7 @@ class FailureTest(unittest.TestCase):
                 connection.return_value.request.side_effect = failure
                 with self.assertRaises(TransportError) as error:
                     get("https://example.org/secret")
-                connection.assert_called_with("example.org", None, timeout=10)
+                connection.assert_called_with("example.org", 443, timeout=10)
                 self.assertNotIn("secret", str(error.exception))
                 self.assertNotIn("example.org", str(error.exception))
                 connection.return_value.close.assert_called()

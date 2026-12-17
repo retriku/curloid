@@ -19,14 +19,19 @@ def get(url: str, timeout: float = 10) -> Response:
         raise ValidationError("Timeout must be a positive, finite number of seconds")
 
     parts = urlsplit(url)
-    connection_type = HTTPSConnection if parts.scheme == "https" else HTTPConnection
+    if parts.scheme == "https":
+        connection_type, default_port = HTTPSConnection, 443
+    else:
+        connection_type, default_port = HTTPConnection, 80
+    # Without a port, http.client treats the final IPv6 component as one.
+    port = default_port if parts.port is None else parts.port
     target = parts.path or "/"
     if parts.query:
         target += "?" + parts.query
     # Encode literal Unicode without double-encoding resolved variables.
     target = quote(target, safe="/?:@!$&'()*+,;=%[]")
     try:
-        with closing(connection_type(parts.hostname, parts.port, timeout=timeout)) as conn:
+        with closing(connection_type(parts.hostname, port, timeout=timeout)) as conn:
             conn.request("GET", target)
             with conn.getresponse() as response:
                 return Response(response.status, response.read())

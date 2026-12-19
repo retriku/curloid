@@ -88,6 +88,12 @@ class IPv6Test(unittest.TestCase):
 
 
 class FailureTest(unittest.TestCase):
+    @patch("curloid.http_client.HTTPConnection")
+    def test_missing_host_rejected_before_connection(self, connection):
+        with self.assertRaisesRegex(ValidationError, "host"):
+            get("http:///missing-host")
+        connection.assert_not_called()
+
     @patch("curloid.http_client.HTTPSConnection")
     def test_tls_and_connection_errors(self, connection):
         for failure in (ssl.SSLError("secret"), ConnectionRefusedError("secret")):

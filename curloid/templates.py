@@ -6,7 +6,13 @@ from urllib.parse import quote, urlsplit
 
 from .models import ValidationError
 
-_PLACEHOLDER = re.compile(r"\{([A-Za-z_][A-Za-z_0-9-]*)\}")
+_NAME = r"[A-Za-z_][A-Za-z_0-9-]*"
+_PLACEHOLDER = re.compile(r"\{(" + _NAME + r")\}")
+
+
+def validate_key(key: str) -> None:
+    if not re.fullmatch(_NAME, key):
+        raise ValidationError("Invalid variable name")
 
 
 def validate(template: str) -> None:

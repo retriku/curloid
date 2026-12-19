@@ -57,6 +57,23 @@ def main() -> None:
     commands.add_parser("list", allow_abbrev=False, help="List saved request names")
     delete = commands.add_parser("delete", allow_abbrev=False, help="Delete a saved request")
     delete.add_argument("name", metavar="NAME")
+    env = commands.add_parser("env", allow_abbrev=False, help="Manage environments")
+    actions = env.add_subparsers(dest="action", required=True)
+    for action in ("create", "list", "delete"):
+        command = actions.add_parser(action, allow_abbrev=False)
+        if action != "list":
+            command.add_argument("name", metavar="NAME")
+
+    var = commands.add_parser("var", allow_abbrev=False, help="Manage stored variables")
+    actions = var.add_subparsers(dest="action", required=True)
+    for action in ("set", "list", "unset"):
+        command = actions.add_parser(action, allow_abbrev=False)
+        command.add_argument("--env", metavar="NAME", help="Use this scope instead of globals")
+        if action == "set":
+            command.add_argument("assignment", metavar="KEY=VALUE")
+        elif action == "unset":
+            command.add_argument("key", metavar="KEY")
+
     args = parser.parse_args()
     store = Store(args.db or Path.home() / ".curloid" / "requests.sqlite3")
     try:
@@ -68,6 +85,25 @@ def main() -> None:
                 print(name)
         elif args.command == "delete":
             store.delete(args.name)
+        elif args.command == "env":
+            if args.action == "create":
+                store.create_env(args.name)
+            elif args.action == "delete":
+                store.delete_env(args.name)
+            else:
+                for name in store.environments():
+                    print(name)
+        elif args.command == "var":
+            if args.action == "set":
+                key, sep, value = args.assignment.partition("=")
+                if not sep:
+                    raise ValidationError("Expected KEY=VALUE")
+                store.set_var(key, value, args.env)
+            elif args.action == "unset":
+                store.unset_var(args.key, args.env)
+            else:
+                for key in store.variables(args.env):
+                    print(key)
         else:
             _run(args, store)
     except ValidationError as error:

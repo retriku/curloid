@@ -5,7 +5,8 @@ from collections.abc import Iterator
 from contextlib import closing, contextmanager
 from pathlib import Path
 
-from .models import StorageError
+from .models import StorageError, ValidationError
+from .templates import validate_key
 
 
 def _check_name(name: str) -> None:
@@ -65,3 +66,77 @@ class Store:
         with self._connect() as db:
             if not db.execute("DELETE FROM requests WHERE name = ?", (name,)).rowcount:
                 raise StorageError(f"Unknown request {name!r}")
+
+    @contextmanager
+    def _scopes(self) -> Iterator[sqlite3.Connection]:
+        """Initialize variable storage separately from legacy request operations."""
+        with self._connect() as db:
+            db.execute("PRAGMA foreign_keys = ON")
+            db.execute("BEGIN")
+            db.execute("CREATE TABLE IF NOT EXISTS environments (name TEXT PRIMARY KEY NOT NULL)")
+            db.execute(
+                "CREATE TABLE IF NOT EXISTS variables ("
+                "scope TEXT NOT NULL REFERENCES environments(name) ON DELETE CASCADE, "
+                "key TEXT NOT NULL, value TEXT NOT NULL, PRIMARY KEY(scope, key))"
+            )
+            # The empty name is reserved for globals so each key stays unique.
+            db.execute("INSERT OR IGNORE INTO environments(name) VALUES ('')")
+            yield db
+
+    def create_env(self, name: str) -> None:
+        _check_env(name)
+        with self._scopes() as db:
+            if not db.execute("INSERT OR IGNORE INTO environments VALUES (?)", (name,)).rowcount:
+                raise StorageError(f"Environment {name!r} already exists")
+
+    def environments(self) -> list[str]:
+        with self._scopes() as db:
+            return [row[0] for row in db.execute(
+                "SELECT name FROM environments WHERE name <> '' ORDER BY name"
+            )]
+
+    def delete_env(self, name: str) -> None:
+        _check_env(name)
+        with self._scopes() as db:
+            if not db.execute("DELETE FROM environments WHERE name = ?", (name,)).rowcount:
+                raise StorageError(f"Unknown environment {name!r}")
+
+    def set_var(self, key: str, value: str, env: str | None = None) -> None:
+        validate_key(key)
+        with self._scopes() as db:
+            scope = _scope(db, env)
+            db.execute(
+                "INSERT INTO variables(scope, key, value) VALUES (?, ?, ?) "
+                "ON CONFLICT(scope, key) DO UPDATE SET value = excluded.value",
+                (scope, key, value),
+            )
+
+    def variables(self, env: str | None = None) -> dict[str, str]:
+        with self._scopes() as db:
+            scope = _scope(db, env)
+            return dict(db.execute(
+                "SELECT key, value FROM variables WHERE scope = ? ORDER BY key", (scope,)
+            ))
+
+    def unset_var(self, key: str, env: str | None = None) -> None:
+        validate_key(key)
+        with self._scopes() as db:
+            scope = _scope(db, env)
+            if not db.execute(
+                "DELETE FROM variables WHERE scope = ? AND key = ?", (scope, key)
+            ).rowcount:
+                raise StorageError(f"Unknown variable {key!r}")
+
+
+def _check_env(name: str) -> None:
+    if not name.strip() or name.splitlines() != [name] or name != name.strip():
+        raise ValidationError("Expected a nonblank environment name without surrounding spaces")
+
+
+def _scope(db: sqlite3.Connection, env: str | None) -> str:
+    if env is None:
+        return ""
+    _check_env(env)
+    if not db.execute("SELECT 1 FROM environments WHERE name = ?", (env,)).fetchone():
+        raise StorageError(f"Unknown environment {env!r}")
+    return env

@@ -23,6 +23,9 @@ def get(url: str, timeout: float = 10) -> Response:
     validate_timeout(timeout)
 
     parts = urlsplit(url)
+    host = parts.hostname
+    if not host:
+        raise ValidationError("Expected an absolute HTTP or HTTPS URL with a host")
     if parts.scheme == "https":
         connection_type, default_port = HTTPSConnection, 443
     else:
@@ -35,7 +38,7 @@ def get(url: str, timeout: float = 10) -> Response:
     # Encode literal Unicode without double-encoding resolved variables.
     target = quote(target, safe="/?:@!$&'()*+,;=%[]")
     try:
-        with closing(connection_type(parts.hostname, port, timeout=timeout)) as conn:
+        with closing(connection_type(host, port, timeout=timeout)) as conn:
             conn.request("GET", target)
             with conn.getresponse() as response:
                 return Response(response.status, response.read())

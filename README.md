@@ -68,13 +68,49 @@ Save the template once and supply new values each time. Saving validates the tem
 
 Names must be nonblank and fit on one line. The list is sorted by name. Reusing an existing name requires `--replace`.
 
-Curloid stores names and original templates in `~/.curloid/requests.sqlite3`. Literal values in templates persist in plain text. Runtime variables and responses are never saved. Set `CURLOID_DB` to a separate SQLite file for testing, or pass `--db PATH` before the command to override both the environment and default path.
+Curloid stores names and original templates in `~/.curloid/requests.sqlite3`. Literal values in templates and values saved with `var set` persist in plain text. Curloid does not save responses or one-run `--var` arguments. Set `CURLOID_DB` to a separate SQLite file for testing, or pass `--db PATH` before the command to override both the environment and default path.
+
+## Use global and environment defaults
+
+A global default applies to every run that needs that variable. Select an environment with `--env NAME` for one invocation of a saved request or a direct URL. For each placeholder, Curloid checks the following sources in order.
+
+1. An explicit `--var KEY=VALUE` for this run
+2. A value saved in the selected environment
+3. A global value
+
+An empty value counts as an override. For example, `--var lang=` sends an empty language value. An unknown environment or a missing value stops the request before it reaches the server.
+
+Try this in an isolated database. Each preview uses the same saved URL.
+
+```sh
+(
+  export CURLOID_DB="$(mktemp -d)/requests.sqlite3"
+  python3 -m curloid env create dev
+  python3 -m curloid env create stage
+  python3 -m curloid var set lang=en
+  python3 -m curloid var set lang=fr --env dev
+  python3 -m curloid save search 'https://example.com/search?lang={lang}'
+  python3 -m curloid run --saved search --env stage --dry-run
+  python3 -m curloid run --saved search --env dev --dry-run
+  python3 -m curloid run --saved search --env dev --var lang=de --dry-run
+  python3 -m curloid run --saved search --env dev --dry-run
+  python3 -m curloid var unset lang --env dev
+  python3 -m curloid run --saved search --env dev --dry-run
+  python3 -m curloid env delete dev
+)
+```
+
+The five previews end in `lang=en`, `lang=fr`, `lang=de`, `lang=fr` and `lang=en`. Removing the scoped value reveals the global default again.
+
+Use `env list` to see environments. Use `var list` for global names or `var list --env dev` for names stored in dev. Listings omit values. Setting a key again updates only that scope. Deleting an environment removes its variables and keeps other environments, globals and saved requests. To remove the global default, use `var unset lang`.
+
+Avoid storing secrets. The database is plaintext and your shell history may retain arguments to both `var set` and `--var`.
 
 ## URL variables
 
 - Use an absolute HTTP or HTTPS URL. Place `{name}` in a path or query value. Keep the host, scheme and query keys fixed.
 - Start names with an ASCII letter or underscore. Subsequent characters may also include digits and hyphens.
-- Supply each name once with `--var 'name=value'`, even if it appears more than once. Missing, duplicate and unexpected names produce errors.
+- Supply each override once with `--var 'name=value'`, even for repeated placeholders. Duplicate or unexpected overrides produce errors. Unrelated stored values are ignored.
 - Pass raw values. Existing percent escapes in the template stay intact. Quote the template so your shell preserves braces and ampersands.
 - Avoid secrets in URLs. Previews and shell history can reveal them. Embedded credentials are rejected.
 

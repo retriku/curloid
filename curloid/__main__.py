@@ -3,6 +3,7 @@
 import argparse
 import os
 import sys
+from dataclasses import dataclass, field
 from pathlib import Path
 
 from .http_client import get, validate_timeout
@@ -11,7 +12,26 @@ from .store import Store
 from .templates import placeholders, resolve, validate
 
 
-def _run(args: argparse.Namespace, store: Store) -> None:
+@dataclass
+class Arguments(argparse.Namespace):
+    """Fields populated by the selected argparse command."""
+
+    command: str = ""
+    action: str = ""
+    db: Path | None = None
+    env: str | None = None
+    var: list[str] = field(default_factory=list)
+    assignment: str = ""
+    key: str = ""
+    name: str = ""
+    url: str = ""
+    saved: str | None = None
+    timeout: float = 10
+    dry_run: bool = False
+    replace: bool = False
+
+
+def _run(args: Arguments, store: Store) -> None:
     validate_timeout(args.timeout)
     values: dict[str, str] = {}
     for assignment in args.var:
@@ -33,7 +53,7 @@ def _run(args: argparse.Namespace, store: Store) -> None:
         return
     response = get(url, timeout=args.timeout)
     print(f"HTTP {response.status}", file=sys.stderr)
-    sys.stdout.buffer.write(response.body_bytes)
+    _ = sys.stdout.buffer.write(response.body_bytes)
     if response.status >= 400:
         raise SystemExit(1)
 
@@ -42,45 +62,45 @@ def main() -> None:
     parser = argparse.ArgumentParser(
         prog="curloid", allow_abbrev=False, description="Send GET requests and reuse URL templates."
     )
-    parser.add_argument(
-        "--db", type=Path, default=os.getenv("CURLOID_DB"),
+    _ = parser.add_argument(
+        "--db", type=Path,
         help="Override the saved request database file (or set CURLOID_DB)",
     )
     commands = parser.add_subparsers(dest="command", required=True)
     run = commands.add_parser("run", allow_abbrev=False, help="Send or preview a GET request")
     source = run.add_mutually_exclusive_group(required=True)
-    source.add_argument("url", metavar="URL", nargs="?")
-    source.add_argument("--saved", metavar="NAME", help="Use a saved template")
-    run.add_argument("--env", metavar="NAME", help="Use this environment for this run only")
-    run.add_argument("--var", action="append", default=[], metavar="NAME=VALUE")
-    run.add_argument("--timeout", type=float, default=10, help="Timeout in seconds (default 10)")
-    run.add_argument("--dry-run", action="store_true", help="Print the URL without sending")
+    _ = source.add_argument("url", metavar="URL", nargs="?")
+    _ = source.add_argument("--saved", metavar="NAME", help="Use a saved template")
+    _ = run.add_argument("--env", metavar="NAME", help="Use this environment for this run only")
+    _ = run.add_argument("--var", action="append", default=[], metavar="NAME=VALUE")
+    _ = run.add_argument("--timeout", type=float, default=10, help="Timeout in seconds (default 10)")
+    _ = run.add_argument("--dry-run", action="store_true", help="Print the URL without sending")
     save = commands.add_parser("save", allow_abbrev=False, help="Save a named URL template")
-    save.add_argument("name", metavar="NAME")
-    save.add_argument("url", metavar="URL")
-    save.add_argument("--replace", action="store_true", help="Overwrite an existing name")
-    commands.add_parser("list", allow_abbrev=False, help="List saved request names")
+    _ = save.add_argument("name", metavar="NAME")
+    _ = save.add_argument("url", metavar="URL")
+    _ = save.add_argument("--replace", action="store_true", help="Overwrite an existing name")
+    _ = commands.add_parser("list", allow_abbrev=False, help="List saved request names")
     delete = commands.add_parser("delete", allow_abbrev=False, help="Delete a saved request")
-    delete.add_argument("name", metavar="NAME")
+    _ = delete.add_argument("name", metavar="NAME")
     env = commands.add_parser("env", allow_abbrev=False, help="Manage environments")
     actions = env.add_subparsers(dest="action", required=True)
     for action in ("create", "list", "delete"):
         command = actions.add_parser(action, allow_abbrev=False)
         if action != "list":
-            command.add_argument("name", metavar="NAME")
+            _ = command.add_argument("name", metavar="NAME")
 
     var = commands.add_parser("var", allow_abbrev=False, help="Manage stored variables")
     actions = var.add_subparsers(dest="action", required=True)
     for action in ("set", "list", "unset"):
         command = actions.add_parser(action, allow_abbrev=False)
-        command.add_argument("--env", metavar="NAME", help="Use this scope instead of globals")
+        _ = command.add_argument("--env", metavar="NAME", help="Use this scope instead of globals")
         if action == "set":
-            command.add_argument("assignment", metavar="KEY=VALUE")
+            _ = command.add_argument("assignment", metavar="KEY=VALUE")
         elif action == "unset":
-            command.add_argument("key", metavar="KEY")
+            _ = command.add_argument("key", metavar="KEY")
 
-    args = parser.parse_args()
-    store = Store(args.db or Path.home() / ".curloid" / "requests.sqlite3")
+    args = parser.parse_args(namespace=Arguments())
+    store = Store(args.db or os.getenv("CURLOID_DB") or Path.home() / ".curloid" / "requests.sqlite3")
     try:
         if args.command == "save":
             validate(args.url)

@@ -55,7 +55,7 @@ def resolve(template: str, values: Mapping[str, str]) -> str:
     required = placeholders(template)
     missing = required - values.keys()
     unexpected = values.keys() - required
-    errors = []
+    errors: list[str] = []
     if missing:
         errors.append("Missing variables: " + ", ".join(sorted(missing)))
     if unexpected:

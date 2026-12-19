@@ -1,7 +1,7 @@
 """Local persistence for named request templates."""
 
 import sqlite3
-from collections.abc import Iterator
+from collections.abc import Generator, Iterable
 from contextlib import closing, contextmanager
 from pathlib import Path
 
@@ -16,18 +16,23 @@ def _check_name(name: str) -> None:
         raise StorageError("Request name must fit on one line")
 
 
+def _column(rows: Iterable[tuple[str]]) -> list[str]:
+    return [value for (value,) in rows]
+
+
 class Store:
     def __init__(self, path: str | Path) -> None:
-        self.path = Path(path)
+        self.path: Path = Path(path)
 
     @contextmanager
-    def _connect(self) -> Iterator[sqlite3.Connection]:
+    def _connect(self) -> Generator[sqlite3.Connection, None, None]:
         try:
             self.path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
             with closing(sqlite3.connect(self.path)) as db, db:
-                db.execute(
-                    "CREATE TABLE IF NOT EXISTS requests "
-                    "(name TEXT PRIMARY KEY NOT NULL, template TEXT NOT NULL)"
+                _ = db.execute(
+                    """CREATE TABLE IF NOT EXISTS requests (
+                        name TEXT PRIMARY KEY NOT NULL, template TEXT NOT NULL
+                    )"""
                 )
                 yield db
         except (OSError, sqlite3.Error) as error:
@@ -39,8 +44,7 @@ class Store:
         conflict = "DO UPDATE SET template = excluded.template" if replace else "DO NOTHING"
         with self._connect() as db:
             cursor = db.execute(
-                "INSERT INTO requests (name, template) VALUES (?, ?) "
-                "ON CONFLICT(name) " + conflict,
+                "INSERT INTO requests (name, template) VALUES (?, ?) ON CONFLICT(name) " + conflict,
                 (name, template),
             )
             if not cursor.rowcount:
@@ -50,15 +54,15 @@ class Store:
         """Return the original template for a known name."""
         _check_name(name)
         with self._connect() as db:
-            row = db.execute("SELECT template FROM requests WHERE name = ?", (name,)).fetchone()
-            if row is None:
+            templates = _column(db.execute("SELECT template FROM requests WHERE name = ?", (name,)))
+            if not templates:
                 raise StorageError(f"Unknown request {name!r}")
-            return row[0]
+            return templates[0]
 
     def names(self) -> list[str]:
         """Return saved names in sorted order."""
         with self._connect() as db:
-            return [row[0] for row in db.execute("SELECT name FROM requests ORDER BY name")]
+            return _column(db.execute("SELECT name FROM requests ORDER BY name"))
 
     def delete(self, name: str) -> None:
         """Remove an existing named template."""
@@ -68,19 +72,20 @@ class Store:
                 raise StorageError(f"Unknown request {name!r}")
 
     @contextmanager
-    def _scopes(self) -> Iterator[sqlite3.Connection]:
+    def _scopes(self) -> Generator[sqlite3.Connection, None, None]:
         """Initialize variable storage separately from legacy request operations."""
         with self._connect() as db:
-            db.execute("PRAGMA foreign_keys = ON")
-            db.execute("BEGIN")
-            db.execute("CREATE TABLE IF NOT EXISTS environments (name TEXT PRIMARY KEY NOT NULL)")
-            db.execute(
-                "CREATE TABLE IF NOT EXISTS variables ("
-                "scope TEXT NOT NULL REFERENCES environments(name) ON DELETE CASCADE, "
-                "key TEXT NOT NULL, value TEXT NOT NULL, PRIMARY KEY(scope, key))"
+            _ = db.execute("PRAGMA foreign_keys = ON")
+            _ = db.execute("BEGIN")
+            _ = db.execute("CREATE TABLE IF NOT EXISTS environments (name TEXT PRIMARY KEY NOT NULL)")
+            _ = db.execute(
+                """CREATE TABLE IF NOT EXISTS variables (
+                    scope TEXT NOT NULL REFERENCES environments(name) ON DELETE CASCADE,
+                    key TEXT NOT NULL, value TEXT NOT NULL, PRIMARY KEY(scope, key)
+                )"""
             )
             # The empty name is reserved for globals so each key stays unique.
-            db.execute("INSERT OR IGNORE INTO environments(name) VALUES ('')")
+            _ = db.execute("INSERT OR IGNORE INTO environments(name) VALUES ('')")
             yield db
 
     def create_env(self, name: str) -> None:
@@ -91,9 +96,9 @@ class Store:
 
     def environments(self) -> list[str]:
         with self._scopes() as db:
-            return [row[0] for row in db.execute(
+            return _column(db.execute(
                 "SELECT name FROM environments WHERE name <> '' ORDER BY name"
-            )]
+            ))
 
     def delete_env(self, name: str) -> None:
         _check_env(name)
@@ -105,9 +110,9 @@ class Store:
         validate_key(key)
         with self._scopes() as db:
             scope = _scope(db, env)
-            db.execute(
-                "INSERT INTO variables(scope, key, value) VALUES (?, ?, ?) "
-                "ON CONFLICT(scope, key) DO UPDATE SET value = excluded.value",
+            _ = db.execute(
+                """INSERT INTO variables(scope, key, value) VALUES (?, ?, ?)
+                   ON CONFLICT(scope, key) DO UPDATE SET value = excluded.value""",
                 (scope, key, value),
             )
 
@@ -135,7 +140,7 @@ class Store:
             if self.path.exists():
                 uri = self.path.absolute().as_uri() + "?mode=ro"
                 with closing(sqlite3.connect(uri, uri=True)) as db:
-                    db.execute("BEGIN")
+                    _ = db.execute("BEGIN")
                     if db.execute(
                         "SELECT 1 FROM sqlite_master WHERE type='table' AND name='variables'"
                     ).fetchone():

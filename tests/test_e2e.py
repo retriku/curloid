@@ -86,3 +86,44 @@ class WorkflowTest(unittest.TestCase):
         self.assertEqual(failure.stderr, b"HTTP 404\n")
         self.assertEqual(self.targets, ["/plain?x=1", "/missing"])
         self.assertFalse(self.db.exists())
+
+    def test_environment_overrides_and_fallback(self):
+        template = self.base + "/users/{id}?lang={lang}"
+        self.cli("save", "user", template)
+        self.cli("env", "create", "dev")
+        self.cli("env", "create", "stage")
+        self.cli("var", "set", "id=100")
+        self.cli("var", "set", "lang=en")
+        self.cli("var", "set", "id=a/b", "--env", "dev")
+        self.cli("var", "set", "lang=fr", "--env", "stage")
+        saved = ("run", "--saved", "user")
+        preview = self.cli(*saved, "--env", "dev", "--dry-run")
+        self.assertEqual(preview.stdout.decode(), self.base + "/users/a%2Fb?lang=en\n")
+        self.assertEqual(self.targets, [])
+
+        self.cli(*saved, "--env", "dev", "--var", "id=42")
+        self.cli(*saved, "--env", "dev")
+        self.cli("run", template, "--env", "stage")
+        self.cli(*saved)
+        self.cli("var", "unset", "id", "--env", "dev")
+        self.cli(*saved, "--env", "dev")
+        self.cli("env", "delete", "dev")
+        self.cli(*saved, "--env", "stage")
+        self.assertEqual(self.targets, [
+            "/users/42?lang=en", "/users/a%2Fb?lang=en",
+            "/users/100?lang=fr", "/users/100?lang=en",
+            "/users/100?lang=en", "/users/100?lang=fr",
+        ])
+
+    def test_invalid_scopes_and_variables_never_send(self):
+        self.cli("env", "create", "dev")
+        self.cli("var", "set", "id=42", "--env", "dev")
+        self.cli("var", "set", "id=7")
+        url = self.base + "/users/{id}"
+        self.cli("run", url, "--env", "dev", "--var", "bad=1", status=2)
+        self.cli("run", url, "--env", "dev", "--var", "id=", "--var", "id=9", status=2)
+        self.cli("env", "delete", "dev")
+        self.cli("run", url, "--env", "dev", "--var", "id=5", status=1)
+        self.cli("var", "unset", "id")
+        self.cli("run", url, status=2)
+        self.assertEqual(self.targets, [])

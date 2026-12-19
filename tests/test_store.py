@@ -78,3 +78,77 @@ class StoreTest(unittest.TestCase):
         self.assertEqual(self.store.load("user"), TEMPLATE)
         self.cli("delete", "user")
         self.assertIn("Unknown request", self.cli("run", "--saved", "user", status=1).stderr)
+
+    def test_scopes_preserve_legacy_requests(self):
+        self.store.save("user", TEMPLATE)
+        for env in ("stage", "dev"):
+            self.store.create_env(env)
+            self.store.set_var("id", env, env)
+        self.store.set_var("id", "old")
+        self.store.set_var("id", "global")
+        self.store.delete_env("dev")
+        reopened = Store(self.path)
+        reopened.create_env("dev")
+        self.assertEqual(reopened.variables("dev"), {})
+        self.assertEqual(reopened.variables("stage"), {"id": "stage"})
+        self.assertEqual(reopened.variables(), {"id": "global"})
+        self.assertEqual(reopened.load("user"), TEMPLATE)
+
+    def test_variable_commands(self):
+        self.cli("env", "create", "test")
+        self.cli("env", "create", "alpha")
+        self.assertEqual(self.cli("env", "list").stdout, "alpha\ntest\n")
+        self.cli("var", "set", "z=")
+        self.cli("var", "set", "id=a=b")
+        self.cli("var", "set", "id=test", "--env", "test")
+        self.assertEqual(self.store.variables(), {"id": "a=b", "z": ""})
+        self.assertEqual(self.cli("var", "list").stdout, "id\nz\n")
+        self.assertEqual(self.cli("var", "list", "--env", "test").stdout, "id\n")
+        self.cli("var", "unset", "id", "--env", "test")
+        self.assertEqual(self.store.variables("test"), {})
+        self.cli("env", "delete", "test")
+        self.assertEqual(self.store.environments(), ["alpha"])
+        self.assertEqual(self.store.variables()["id"], "a=b")
+
+    def test_bad_variable_commands(self):
+        self.cli("env", "create", "dev")
+        self.cli("env", "create", "dev", status=1)
+        self.cli("env", "delete", "", status=2)
+        self.cli("var", "set", "1bad=x", status=2)
+        self.cli("var", "set", "bad", status=2)
+        self.cli("var", "set", "x=y", "--env", "missing", status=1)
+        self.cli("var", "list", "--env", "missing", status=1)
+        self.cli("var", "unset", "x", status=1)
+
+    def test_run_precedence_and_isolation(self):
+        self.store.create_env("dev")
+        self.store.set_var("id", "global")
+        self.store.set_var("lang", "fr & en")
+        self.store.set_var("other", "unused")
+        self.store.set_var("id", "a/b", "dev")
+        self.store.set_var("other", "unused", "dev")
+        template = TEMPLATE + "?lang={lang}"
+        self.store.save("user", template)
+        run = ("run", "--saved", "user", "--dry-run")
+        self.assertEqual(self.cli(*run, "--env", "dev", "--var", "id=").stdout,
+                         "https://example.org/users/?lang=fr%20%26%20en\n")
+        self.assertEqual(self.cli(*run, "--env", "dev").stdout,
+                         "https://example.org/users/a%2Fb?lang=fr%20%26%20en\n")
+        self.assertEqual(self.cli(*run).stdout,
+                         "https://example.org/users/global?lang=fr%20%26%20en\n")
+        self.store.set_var("id", "", "dev")
+        self.assertEqual(self.cli("run", TEMPLATE, "--env", "dev", "--dry-run").stdout,
+                         "https://example.org/users/\n")
+        self.cli(*run, "--env", "dev", "--var", "unused=x", status=2)
+        self.cli(*run, "--env", "dev", "--var", "id=1", "--var", "id=2", status=2)
+        self.assertEqual(self.store.load("user"), template)
+
+    def test_no_database_required_for_one_off_requests(self):
+        self.cli("run", TEMPLATE, "--var", "id=7", "--dry-run")
+        self.cli("run", TEMPLATE, "--dry-run", status=2)
+        self.cli("run", TEMPLATE, "--env", "bad", "--var", "id=7", "--dry-run", status=1)
+        self.assertFalse(self.path.exists())
+        self.store.save("user", TEMPLATE)
+        before = self.path.read_bytes()
+        self.cli("run", TEMPLATE, "--dry-run", status=2)
+        self.assertEqual(self.path.read_bytes(), before)

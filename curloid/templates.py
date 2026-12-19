@@ -6,7 +6,13 @@ from urllib.parse import quote, urlsplit
 
 from .models import ValidationError
 
-_PLACEHOLDER = re.compile(r"\{([A-Za-z_][A-Za-z_0-9-]*)\}")
+_NAME = r"[A-Za-z_][A-Za-z_0-9-]*"
+_PLACEHOLDER = re.compile(r"\{(" + _NAME + r")\}")
+
+
+def validate_key(key: str) -> None:
+    if not re.fullmatch(_NAME, key):
+        raise ValidationError("Invalid variable name")
 
 
 def validate(template: str) -> None:
@@ -38,13 +44,18 @@ def validate(template: str) -> None:
         raise ValidationError("Invalid braces or placeholder name in URL")
 
 
+def placeholders(template: str) -> set[str]:
+    """Return the names required by a valid template."""
+    validate(template)
+    return set(_PLACEHOLDER.findall(template))
+
+
 def resolve(template: str, values: Mapping[str, str]) -> str:
     """Validate the template and substitute encoded path and query values."""
-    validate(template)
-    required = set(_PLACEHOLDER.findall(template))
+    required = placeholders(template)
     missing = required - values.keys()
     unexpected = values.keys() - required
-    errors = []
+    errors: list[str] = []
     if missing:
         errors.append("Missing variables: " + ", ".join(sorted(missing)))
     if unexpected:

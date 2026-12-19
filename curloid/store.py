@@ -127,6 +127,30 @@ class Store:
             ).rowcount:
                 raise StorageError(f"Unknown variable {key!r}")
 
+    def defaults(self, env: str | None) -> dict[str, str]:
+        """Read a consistent snapshot without creating or migrating a database."""
+        if env is not None:
+            _check_env(env)
+        try:
+            if self.path.exists():
+                uri = self.path.absolute().as_uri() + "?mode=ro"
+                with closing(sqlite3.connect(uri, uri=True)) as db:
+                    db.execute("BEGIN")
+                    if db.execute(
+                        "SELECT 1 FROM sqlite_master WHERE type='table' AND name='variables'"
+                    ).fetchone():
+                        scope = _scope(db, env)
+                        # Globals sort first, so scoped keys replace them even when empty.
+                        return dict(db.execute(
+                            "SELECT key, value FROM variables WHERE scope IN ('', ?) ORDER BY scope",
+                            (scope,),
+                        ))
+        except (OSError, sqlite3.Error) as error:
+            raise StorageError(f"Cannot read variable defaults: {error}") from None
+        if env is not None:
+            raise StorageError(f"Unknown environment {env!r}")
+        return {}
+
 
 def _check_env(name: str) -> None:
     if not name.strip() or name.splitlines() != [name] or name != name.strip():

@@ -44,10 +44,15 @@ def validate(template: str) -> None:
         raise ValidationError("Invalid braces or placeholder name in URL")
 
 
+def placeholders(template: str) -> set[str]:
+    """Return the names required by a valid template."""
+    validate(template)
+    return set(_PLACEHOLDER.findall(template))
+
+
 def resolve(template: str, values: Mapping[str, str]) -> str:
     """Validate the template and substitute encoded path and query values."""
-    validate(template)
-    required = set(_PLACEHOLDER.findall(template))
+    required = placeholders(template)
     missing = required - values.keys()
     unexpected = values.keys() - required
     errors = []

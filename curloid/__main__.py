@@ -8,12 +8,12 @@ from pathlib import Path
 from .http_client import get, validate_timeout
 from .models import StorageError, TransportError, ValidationError
 from .store import Store
-from .templates import resolve, validate
+from .templates import placeholders, resolve, validate
 
 
 def _run(args: argparse.Namespace, store: Store) -> None:
     validate_timeout(args.timeout)
-    values = {}
+    values: dict[str, str] = {}
     for assignment in args.var:
         name, sep, value = assignment.partition("=")
         if not name or not sep:
@@ -23,6 +23,10 @@ def _run(args: argparse.Namespace, store: Store) -> None:
         values[name] = value
 
     template = store.load(args.saved) if args.saved is not None else args.url
+    missing = placeholders(template) - values.keys()
+    if args.env is not None or missing:
+        defaults = store.defaults(args.env)
+        values.update({key: defaults[key] for key in missing if key in defaults})
     url = resolve(template, values)
     if args.dry_run:
         print(url)
@@ -47,6 +51,7 @@ def main() -> None:
     source = run.add_mutually_exclusive_group(required=True)
     source.add_argument("url", metavar="URL", nargs="?")
     source.add_argument("--saved", metavar="NAME", help="Use a saved template")
+    run.add_argument("--env", metavar="NAME", help="Use this environment for this run only")
     run.add_argument("--var", action="append", default=[], metavar="NAME=VALUE")
     run.add_argument("--timeout", type=float, default=10, help="Timeout in seconds (default 10)")
     run.add_argument("--dry-run", action="store_true", help="Print the URL without sending")

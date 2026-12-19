@@ -15,6 +15,7 @@ class CommandTest(unittest.TestCase):
         self.get = self.enterContext(patch("curloid.__main__.get"))
         self.factory = self.enterContext(patch("curloid.__main__.Store"))
         self.store = self.factory.return_value
+        self.store.defaults.return_value = {}
 
     def invoke(self, *args, status=0):
         stdout = io.TextIOWrapper(io.BytesIO(), encoding="utf-8")
@@ -79,7 +80,7 @@ class CommandTest(unittest.TestCase):
                 self.assertEqual(out, b"")
                 self.assertIn("error:", err)
         self.get.assert_not_called()
-        self.assertEqual(self.store.method_calls, [])
+        self.assertEqual(self.store.method_calls, [call.defaults(None)])
 
     def test_storage_failure_prevents_request(self):
         self.store.load.side_effect = StorageError("Unknown request")

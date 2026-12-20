@@ -1,0 +1,143 @@
+"""Operations available to the authenticated local browser session."""
+
+from time import perf_counter
+from typing import cast
+
+from .capture import extract
+from .http_client import get, post, validate_timeout
+from .models import CurloidError, ValidationError
+from .requests import Request, prepare, save_request
+from .store import Store
+
+Data = dict[str, object]
+
+
+def _text(data: Data, key: str, default: str | None = None) -> str:
+    value = data.get(key, default)
+    if not isinstance(value, str):
+        raise ValidationError(f"Expected text for {key}")
+    return value
+
+
+def _strings(data: Data, key: str) -> list[str]:
+    value = data.get(key, [])
+    if not isinstance(value, list) or not all(isinstance(v, str) for v in cast(list[object], value)):
+        raise ValidationError(f"Expected a list of strings for {key}")
+    return cast(list[str], value)
+
+
+def _environment(data: Data) -> str | None:
+    return None if data.get("env") is None else _text(data, "env")
+
+
+def _request(data: Data) -> Request:
+    method = _text(data, "method", "GET")
+    kind = _text(data, "bodyType", "none")
+    if method not in ("GET", "POST", "WS") or kind not in ("none", "text", "json"):
+        raise ValidationError("Unsupported method or body type")
+    if method != "POST" and kind != "none":
+        raise ValidationError("Only POST requests support a body")
+    timeout = data.get("timeout", 10)
+    if not isinstance(timeout, (float, int)) or isinstance(timeout, bool):
+        raise ValidationError("Expected a numeric timeout")
+    validate_timeout(timeout)
+    request = Request(
+        url=_text(data, "url"), method=method, env=_environment(data), timeout=timeout,
+        header=_strings(data, "headers"), var=_strings(data, "vars"),
+        data=_text(data, "body") if kind == "text" else None,
+        json=_text(data, "body") if kind == "json" else None,
+        capture_header=_strings(data, "captureHeaders"), capture_json=_strings(data, "captureJson"),
+    )
+    if method == "WS" and (request.capture_header or request.capture_json):
+        raise ValidationError("Response captures require HTTP")
+    return request
+
+
+def _run(action: str, request: Request, store: Store) -> Data:
+    websocket = request.method == "WS"
+    prepared = prepare(request, store, websocket=websocket)
+    if action == "preview":
+        return {"url": prepared.url}
+    if websocket != (action == "ws_open"):
+        raise ValidationError("Method does not match the selected action")
+    if websocket:
+        from .gui_ws import sessions
+        return sessions.open(prepared.url, prepared.headers, request.timeout)
+
+    start = perf_counter()
+    if prepared.payload is None:
+        response = get(prepared.url, timeout=request.timeout, headers=prepared.headers)
+    else:
+        response = post(prepared.url, prepared.payload, timeout=request.timeout, headers=prepared.headers)
+    elapsed = (perf_counter() - start) * 1000
+    result: Data = {
+        "status": response.status, "headers": response.headers,
+        "body": response.body_bytes.decode("utf-8", errors="replace"),
+        "elapsed_ms": round(elapsed, 2), "size": len(response.body_bytes),
+    }
+    if 200 <= response.status < 300 and (prepared.capture_headers or prepared.capture_paths):
+        try:
+            captures = extract(response, prepared.capture_headers, prepared.capture_paths)
+            store.set_vars(captures, request.env)
+        except CurloidError as error:
+            result["capture_error"] = str(error)
+    return result
+
+
+def dispatch(data: Data, store: Store) -> Data:
+    action = _text(data, "action")
+    if action == "state":
+        names = store.names()
+        return {
+            "requests": names, "environments": store.environments(),
+            "messages": store.message_names(),
+            "methods": {n: "GET" if store.load_http(n)[4] is None else "POST" for n in names},
+        }
+    if action in ("send", "preview", "ws_open"):
+        return _run(action, _request(data), store)
+    if action in ("ws_poll", "ws_send", "ws_close"):
+        from .gui_ws import sessions
+        return sessions.dispatch(data, store)
+    if action == "vars":
+        return {"keys": list(store.variables(_environment(data)))}
+    if action == "var_set":
+        store.set_var(_text(data, "key"), _text(data, "value"), _environment(data))
+        return {}
+    if action == "var_unset":
+        store.unset_var(_text(data, "key"), _environment(data))
+        return {}
+
+    name = _text(data, "name")
+    replace = data.get("replace", False)
+    if not isinstance(replace, bool):
+        raise ValidationError("Expected a boolean replace flag")
+    if action == "load":
+        url, captures, paths, headers, body = store.load_http(name)
+        kind = "none"
+        if body is not None and body.template is not None:
+            kind = "json" if body.is_json else "text"
+        return {
+            "name": name, "url": url, "method": "POST" if body is not None else "GET",
+            "headers": headers, "captureHeaders": captures, "captureJson": paths,
+            "bodyType": kind, "body": body.template if body and body.template else "",
+        }
+    if action == "save":
+        request = _request(data)
+        if request.method == "WS":
+            raise ValidationError("Only HTTP requests can be saved")
+        save_request(request, store, name, replace)
+    elif action == "delete":
+        store.delete(name)
+    elif action == "env_create":
+        store.create_env(name)
+    elif action == "env_delete":
+        store.delete_env(name)
+    elif action == "message_load":
+        return {"text": store.load_message(name)}
+    elif action == "message_save":
+        store.save_message(name, _text(data, "text"), replace)
+    elif action == "message_delete":
+        store.delete_message(name)
+    else:
+        raise ValidationError("Unknown action")
+    return {}

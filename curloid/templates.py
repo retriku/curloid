@@ -118,9 +118,31 @@ def _parse(template: str) -> tuple[str, str, str, str]:
     return scheme, host, port, rest[len(parts.netloc):]
 
 
+def _expand_base(template: str, values: Mapping[str, str] | None = None) -> str:
+    """Expand only a complete leading base, leaving scheme placeholders alone."""
+    match = _PLACEHOLDER.match(template)
+    if not match:
+        return template
+    suffix = template[match.end():]
+    if suffix and not suffix.startswith(("/", "?")):
+        return template
+
+    if values is None:
+        # Validate suffix syntax offline before a saved template has any values.
+        return "https://example.invalid" + suffix
+
+    base = values[match[1]]
+    if any(char in base for char in "?#{}"):
+        raise ValidationError("Base URL cannot contain a query, fragment or placeholders")
+    _ = _parse(base)
+    if suffix.startswith("/"):
+        return base.rstrip("/") + "/" + suffix.lstrip("/")
+    return base + suffix
+
+
 def validate(template: str) -> None:
     """Check all URL components without requiring variable values."""
-    _ = _parse(template)
+    _ = _parse(_expand_base(template))
 
 
 def placeholders(template: str) -> set[str]:
@@ -131,8 +153,7 @@ def placeholders(template: str) -> set[str]:
 
 def resolve(template: str, values: Mapping[str, str]) -> str:
     """Validate the template and substitute encoded path and query values."""
-    scheme, host, port, suffix = _parse(template)
-    required = set(_PLACEHOLDER.findall(template))
+    required = placeholders(template)
     missing = required - values.keys()
     unexpected = values.keys() - required
     errors: list[str] = []
@@ -143,6 +164,7 @@ def resolve(template: str, values: Mapping[str, str]) -> str:
     if errors:
         raise ValidationError("; ".join(errors))
 
+    scheme, host, port, suffix = _parse(_expand_base(template, values))
     if match := _PLACEHOLDER.fullmatch(scheme):
         scheme = values[match[1]]
         _validate_scheme(scheme)

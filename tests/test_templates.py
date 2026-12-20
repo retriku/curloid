@@ -156,3 +156,42 @@ class PreviewTest(unittest.TestCase):
                 self.assertNotEqual(result.returncode, 0)
                 self.assertIn(message, result.stderr)
                 self.assertEqual(result.stdout, "")
+
+
+class BaseURLTest(unittest.TestCase):
+    def test_base_alone_and_query_only(self):
+        base = "https://[::1]:8443/v1/"
+        self.assertEqual(resolve("{API-root}", {"API-root": base}), base)
+        self.assertEqual(
+            resolve("{API-root}?q={q}", {"API-root": base, "q": "a&b"}),
+            base + "?q=a%26b",
+        )
+
+    def test_path_prefix_and_escaping(self):
+        template = "{Base}/users/{id}?q={term}&page=%2F"
+        for trailing in ("", "/", "///"):
+            with self.subTest(trailing=trailing):
+                values = {"Base": "http://localhost:8080/a//b%20c" + trailing,
+                          "id": "a/b", "term": "tea & cake"}
+                self.assertEqual(resolve(template, values),
+                                 "http://localhost:8080/a//b%20c/users/a%2Fb?q=tea%20%26%20cake&page=%2F")
+        self.assertEqual(resolve("{base}//other.example", {"base": "https://x/v1/"}),
+                         "https://x/v1/other.example")
+
+    def test_repeated_base_is_escaped_in_query(self):
+        self.assertEqual(resolve("{b}/?next={b}", {"b": "https://x/v1"}),
+                         "https://x/v1/?next=https%3A%2F%2Fx%2Fv1")
+
+    def test_invalid_bases_and_suffixes(self):
+        for base in ("", "/", "localhost", "https://", "ftp://x", "https://u:p@x",
+                     "http://bad..name", "http://x:0", "http://x?", "http://x?a=1",
+                     "http://x#", "http://x/#frag", "http://x/{id}", "{scheme}://x",
+                     "https://{host}", "https://x/a b", "https://x/%zz"):
+            with self.subTest(base=base), self.assertRaises(ValidationError):
+                resolve("{base}/users", {"base": base})
+        for template in ("{base}users", "{base}:8080/", "{base}?{key}=1", "{base}/#{x}",
+                         "{base}/bad%xx", "{base}/{{id}}"):
+            with self.subTest(template=template), self.assertRaises(ValidationError):
+                validate(template)
+        with self.assertRaisesRegex(ValidationError, "Missing variables: Base"):
+            resolve("{Base}/users", {"base": "http://localhost"})

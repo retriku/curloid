@@ -41,6 +41,7 @@ class Store:
     def save(
         self, name: str, template: str, replace: bool = False, *,
         headers: Sequence[str] = (), paths: Sequence[str] = (),
+        request_headers: Sequence[str] = (),
     ) -> None:
         """Save the original template, overwriting only with explicit consent."""
         _check_name(name)
@@ -53,7 +54,8 @@ class Store:
             if not cursor.rowcount:
                 raise StorageError(f"Request {name!r} already exists. Use --replace to overwrite it.")
 
-            if headers or paths:
+            # Keep all per-request rules in the existing transaction and schema.
+            if headers or paths or request_headers:
                 _ = db.execute(
                     """CREATE TABLE IF NOT EXISTS capture_rules (
                         request TEXT NOT NULL, kind TEXT NOT NULL, assignment TEXT NOT NULL
@@ -61,7 +63,8 @@ class Store:
                 )
             if _has_rules_table(db):
                 _ = db.execute("DELETE FROM capture_rules WHERE request = ?", (name,))
-                for kind, rules in (("header", headers), ("json", paths)):
+                groups = (("header", headers), ("json", paths), ("request_header", request_headers))
+                for kind, rules in groups:
                     _ = db.executemany(
                         "INSERT INTO capture_rules VALUES (?, ?, ?)",
                         ((name, kind, rule) for rule in rules),
@@ -71,7 +74,11 @@ class Store:
         return self.load_with_rules(name)[0]
 
     def load_with_rules(self, name: str) -> tuple[str, list[str], list[str]]:
-        """Read the URL and capture rules from the same snapshot, including legacy databases."""
+        template, headers, paths, _ = self.load_request(name)
+        return template, headers, paths
+
+    def load_request(self, name: str) -> tuple[str, list[str], list[str], list[str]]:
+        """Read the URL, both capture lists and outgoing templates from a single snapshot."""
         _check_name(name)
         with self._connect() as db:
             _ = db.execute("BEGIN")
@@ -79,11 +86,12 @@ class Store:
             if not templates:
                 raise StorageError(f"Unknown request {name!r}")
             if not _has_rules_table(db):
-                return templates[0], [], []
+                return templates[0], [], [], []
             query = "SELECT assignment FROM capture_rules WHERE request = ? AND kind = ? ORDER BY rowid"
             headers = _column(db.execute(query, (name, "header")))
             paths = _column(db.execute(query, (name, "json")))
-            return templates[0], headers, paths
+            outgoing = _column(db.execute(query, (name, "request_header")))
+            return templates[0], headers, paths, outgoing
 
     def names(self) -> list[str]:
         """Return saved names in sorted order."""

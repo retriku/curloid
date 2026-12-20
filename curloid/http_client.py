@@ -6,6 +6,7 @@ from contextlib import closing
 from http.client import HTTPConnection, HTTPException, HTTPSConnection
 from urllib.parse import quote, urlsplit
 
+from .headers import validate_resolved_headers
 from .models import Response, TransportError, ValidationError
 from .templates import validate
 
@@ -15,12 +16,16 @@ def validate_timeout(timeout: float) -> None:
         raise ValidationError("Timeout must be a positive, finite number of seconds")
 
 
-def get(url: str, timeout: float = 10) -> Response:
+def get(
+    url: str, timeout: float = 10, *, headers: dict[str, str] | None = None
+) -> Response:
     """Perform one GET with a per-operation timeout, without following redirects."""
     validate(url)
     if "{" in url:
         raise ValidationError("Resolve URL variables before sending")
     validate_timeout(timeout)
+    fields = dict(headers or {})
+    validate_resolved_headers(fields)
 
     parts = urlsplit(url)
     host = parts.hostname
@@ -39,7 +44,7 @@ def get(url: str, timeout: float = 10) -> Response:
     target = quote(target, safe="/?:@!$&'()*+,;=%[]")
     try:
         with closing(connection_type(host, port, timeout=timeout)) as conn:
-            conn.request("GET", target)
+            conn.request("GET", target, headers=fields)
             with conn.getresponse() as response:
                 return Response(response.status, response.read(), tuple(response.getheaders()))
     except TimeoutError:

@@ -18,6 +18,11 @@ class RecordingHandler(BaseHTTPRequestHandler):
         self.server.targets.append(self.path)
         self.server.hosts.append(self.headers["Host"])
         self.send_response(404 if self.path == "/missing" else 200)
+        if self.path == "/capture":
+            self.send_header("X-Request-ID", "a/b")
+            self.end_headers()
+            self.wfile.write(b'{"users":[{"id":42}]}')
+            return
         self.end_headers()
         self.wfile.write(self.path.encode("ascii"))
 
@@ -50,6 +55,36 @@ class WorkflowTest(unittest.TestCase):
         )
         self.assertEqual(result.returncode, status, result.stderr)
         return result
+
+    def test_capture_then_reuse_in_environment(self):
+        self.cli("env", "create", "dev")
+        self.cli("var", "set", "id=old")
+        self.cli("save", "lookup", self.base + "/capture",
+                 "--capture-header", "rid=x-request-id", "--capture-json", "id=$.users[0].id")
+        run = ("run", "--saved", "lookup", "--env", "dev")
+        self.cli(*run, "--dry-run")
+        self.cli(*run, "--capture-header", "id=ETag", status=2)
+        self.cli("run", self.base, "--capture-json", "id=$..bad", status=2)
+        self.assertEqual(self.targets, [])
+        self.assertEqual(self.cli("var", "list", "--env", "dev").stdout, b"")
+        result = self.cli(*run, "--capture-json", "copy=$.users[0].id")
+        self.assertEqual(result.stdout, b'{"users":[{"id":42}]}')
+        self.assertEqual(result.stderr, b"HTTP 200\n")
+        self.cli("run", self.base + "/users/{id}?rid={rid}&copy={copy}", "--env", "dev")
+        self.assertEqual(self.targets, ["/capture", "/users/42?rid=a%2Fb&copy=42"])
+        preview = self.cli("run", self.base + "/{id}", "--dry-run")
+        self.assertEqual(preview.stdout.decode().strip(), self.base + "/old")
+
+    def test_capture_failures_preserve_values_and_output(self):
+        self.cli("var", "set", "rid=old")
+        result = self.cli("run", self.base + "/capture", "--capture-header", "rid=X-Request-ID",
+                          "--capture-json", "id=$.absent", status=1)
+        self.assertEqual(result.stdout, b'{"users":[{"id":42}]}')
+        self.assertNotIn(b"a/b", result.stderr)
+        self.cli("run", self.base + "/missing", "--capture-header", "rid=Server", status=1)
+        preview = self.cli("run", self.base + "/{rid}", "--dry-run")
+        self.assertEqual(preview.stdout.decode().strip(), self.base + "/old")
+        self.assertEqual(self.cli("var", "list").stdout, b"rid\n")
 
     def test_reuse_template_across_processes(self):
         template = self.base + "/users/{id}?lang={lang}"

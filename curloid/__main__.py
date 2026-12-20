@@ -6,6 +6,7 @@ import sys
 from dataclasses import dataclass, field
 from pathlib import Path
 
+from .capture import CaptureError, extract, validate_captures
 from .http_client import get, validate_timeout
 from .models import StorageError, TransportError, ValidationError
 from .store import Store
@@ -21,6 +22,8 @@ class Arguments(argparse.Namespace):
     db: Path | None = None
     env: str | None = None
     var: list[str] = field(default_factory=list)
+    capture_header: list[str] = field(default_factory=list)
+    capture_json: list[str] = field(default_factory=list)
     assignment: str = ""
     key: str = ""
     name: str = ""
@@ -42,7 +45,13 @@ def _run(args: Arguments, store: Store) -> None:
             raise ValidationError(f"Duplicate variable: {name}")
         values[name] = value
 
-    template = store.load(args.saved) if args.saved is not None else args.url
+    template = args.url
+    headers, paths = args.capture_header, args.capture_json
+    if args.saved is not None:
+        template, saved_headers, saved_paths = store.load_with_rules(args.saved)
+        headers = saved_headers + headers
+        paths = saved_paths + paths
+    validate_captures(headers, paths)
     missing = placeholders(template) - values.keys()
     if args.env is not None or missing:
         defaults = store.defaults(args.env)
@@ -54,6 +63,8 @@ def _run(args: Arguments, store: Store) -> None:
     response = get(url, timeout=args.timeout)
     print(f"HTTP {response.status}", file=sys.stderr)
     _ = sys.stdout.buffer.write(response.body_bytes)
+    if 200 <= response.status < 300 and (headers or paths):
+        store.set_vars(extract(response, headers, paths), args.env)
     if response.status >= 400:
         raise SystemExit(1)
 
@@ -79,6 +90,15 @@ def main() -> None:
     _ = save.add_argument("name", metavar="NAME")
     _ = save.add_argument("url", metavar="URL")
     _ = save.add_argument("--replace", action="store_true", help="Overwrite an existing name")
+    for command in (run, save):
+        _ = command.add_argument(
+            "--capture-header", action="append", default=[], metavar="KEY=HEADER",
+            help="Store the first matching response header after a 2xx response (repeatable)",
+        )
+        _ = command.add_argument(
+            "--capture-json", action="append", default=[], metavar="KEY=JSONPATH",
+            help="Store a JSON scalar after a 2xx response, e.g. 'id=$.users[0].id' (repeatable)",
+        )
     _ = commands.add_parser("list", allow_abbrev=False, help="List saved request names")
     delete = commands.add_parser("delete", allow_abbrev=False, help="Delete a saved request")
     _ = delete.add_argument("name", metavar="NAME")
@@ -104,7 +124,9 @@ def main() -> None:
     try:
         if args.command == "save":
             validate(args.url)
-            store.save(args.name, args.url, replace=args.replace)
+            validate_captures(args.capture_header, args.capture_json)
+            store.save(args.name, args.url, replace=args.replace,
+                       headers=args.capture_header, paths=args.capture_json)
         elif args.command == "list":
             for name in store.names():
                 print(name)
@@ -133,7 +155,7 @@ def main() -> None:
             _run(args, store)
     except ValidationError as error:
         parser.error(str(error))
-    except (TransportError, StorageError) as error:
+    except (CaptureError, TransportError, StorageError) as error:
         parser.exit(1, f"curloid: {error}\n")
 
 

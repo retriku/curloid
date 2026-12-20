@@ -68,7 +68,7 @@ Save the template once and supply new values each time. Saving validates the tem
 
 Names must be nonblank and fit on one line. The list is sorted by name. Reusing an existing name requires `--replace`.
 
-Curloid stores names and original templates in `~/.curloid/requests.sqlite3`. Literal values in templates and values saved with `var set` persist in plain text. Curloid does not save responses or one-run `--var` arguments. Set `CURLOID_DB` to a separate SQLite file for testing, or pass `--db PATH` before the command to override both the environment and default path.
+Curloid stores names and original templates in `~/.curloid/requests.sqlite3`. Literal values in templates and values saved with `var set` persist in plain text. Curloid stores explicitly captured values in plain text. It does not archive response bodies or one-run `--var` arguments. Set `CURLOID_DB` to a separate SQLite file for testing, or pass `--db PATH` before the command to override both the environment and default path.
 
 ## Use global and environment defaults
 
@@ -205,14 +205,39 @@ You can also vary just the scheme in `{scheme}://example.org` or just the port i
 - Pass raw values. Existing percent escapes in the template stay intact. Quote the template so your shell preserves braces and ampersands.
 - Avoid secrets in URLs. Previews and shell history can reveal them. Embedded credentials are rejected.
 
+## Update variables from a response
+
+Suppose your development API returns an `X-Request-ID` header and a JSON body like `{"users":[{"id":42}]}`. With `baseUrl` configured in `dev`, save the extraction rules with your request, then reuse the results.
+
+```sh
+python3 -m curloid save lookup '{baseUrl}/users' \
+  --capture-header requestId=X-Request-ID \
+  --capture-json 'userId=$.users[0].id'
+
+python3 -m curloid run --saved lookup --env dev
+python3 -m curloid run '{baseUrl}/users/{userId}?ref={requestId}' --env dev --dry-run
+```
+
+With a request ID of `abc` and a base URL of `http://localhost:8080`, the preview prints `http://localhost:8080/users/42?ref=abc`. Running `lookup` again refreshes both values. To capture just once, pass the flags to `run` instead.
+
+```sh
+python3 -m curloid run '{baseUrl}/users' --env dev --capture-json 'firstId=$.users[0].id'
+```
+
+- Repeat either flag to capture multiple variables. Rules on `run --saved` supplement the saved rules for that run. Each target name must be unique. Using `save --replace` replaces the URL and all rules. Deleting a request removes its rules. Previously captured variables remain until changed or unset.
+- Header names are case-insensitive. The first matching header wins, even when empty.
+- The supported JSONPath subset includes the root `$`, fields like `$.user.id`, zero-based array indices like `$[0]` and quoted keys like `$["user.id"]`. Quote the assignment in your shell. Wildcards, filters and recursive descent are unsupported. Select one string, number or boolean. Booleans become `true` or `false`.
+- After a 2xx response, Curloid creates or updates all targets together in the selected environment, or globally when you omit `--env`. Missing headers or paths, invalid JSON, nulls, objects and arrays cause the capture to fail without changing any target. Dry runs, redirects and HTTP errors leave values unchanged.
+- Captures are stored in plaintext. Avoid capturing secrets. The response body still goes to stdout, and previews can expose captured values in URLs.
+
 ## Output and exit codes
 
 Curloid writes the response body to stdout and the HTTP status to stderr, so you can redirect the body to a file. HTTPS certificates are verified. Redirects are returned without following them. The default socket timeout is 10 seconds per blocking operation.
 
 | Exit | Meaning |
 | --- | --- |
-| 0 | Storage operation or preview succeeded or HTTP status was below 400 |
-| 1 | Storage or connection failed, or the server returned HTTP 400 or above. HTTP error bodies are preserved. |
+| 0 | Storage operation or preview succeeded or HTTP status was below 400 and any applicable captures succeeded |
+| 1 | Storage, connection or response capture failed, or the server returned HTTP 400 or above. HTTP error bodies are preserved. |
 | 2 | Invalid input or command usage |
 
 ## Development

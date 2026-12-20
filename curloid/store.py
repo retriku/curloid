@@ -1,7 +1,7 @@
 """Local persistence for named request templates."""
 
 import sqlite3
-from collections.abc import Generator, Iterable
+from collections.abc import Generator, Iterable, Mapping, Sequence
 from contextlib import closing, contextmanager
 from pathlib import Path
 
@@ -38,7 +38,10 @@ class Store:
         except (OSError, sqlite3.Error) as error:
             raise StorageError(f"Cannot access request database: {error}") from None
 
-    def save(self, name: str, template: str, replace: bool = False) -> None:
+    def save(
+        self, name: str, template: str, replace: bool = False, *,
+        headers: Sequence[str] = (), paths: Sequence[str] = (),
+    ) -> None:
         """Save the original template, overwriting only with explicit consent."""
         _check_name(name)
         conflict = "DO UPDATE SET template = excluded.template" if replace else "DO NOTHING"
@@ -50,14 +53,37 @@ class Store:
             if not cursor.rowcount:
                 raise StorageError(f"Request {name!r} already exists. Use --replace to overwrite it.")
 
+            if headers or paths:
+                _ = db.execute(
+                    """CREATE TABLE IF NOT EXISTS capture_rules (
+                        request TEXT NOT NULL, kind TEXT NOT NULL, assignment TEXT NOT NULL
+                    )"""
+                )
+            if _has_rules_table(db):
+                _ = db.execute("DELETE FROM capture_rules WHERE request = ?", (name,))
+                for kind, rules in (("header", headers), ("json", paths)):
+                    _ = db.executemany(
+                        "INSERT INTO capture_rules VALUES (?, ?, ?)",
+                        ((name, kind, rule) for rule in rules),
+                    )
+
     def load(self, name: str) -> str:
-        """Return the original template for a known name."""
+        return self.load_with_rules(name)[0]
+
+    def load_with_rules(self, name: str) -> tuple[str, list[str], list[str]]:
+        """Read the URL and capture rules from the same snapshot, including legacy databases."""
         _check_name(name)
         with self._connect() as db:
+            _ = db.execute("BEGIN")
             templates = _column(db.execute("SELECT template FROM requests WHERE name = ?", (name,)))
             if not templates:
                 raise StorageError(f"Unknown request {name!r}")
-            return templates[0]
+            if not _has_rules_table(db):
+                return templates[0], [], []
+            query = "SELECT assignment FROM capture_rules WHERE request = ? AND kind = ? ORDER BY rowid"
+            headers = _column(db.execute(query, (name, "header")))
+            paths = _column(db.execute(query, (name, "json")))
+            return templates[0], headers, paths
 
     def names(self) -> list[str]:
         """Return saved names in sorted order."""
@@ -70,6 +96,9 @@ class Store:
         with self._connect() as db:
             if not db.execute("DELETE FROM requests WHERE name = ?", (name,)).rowcount:
                 raise StorageError(f"Unknown request {name!r}")
+
+            if _has_rules_table(db):
+                _ = db.execute("DELETE FROM capture_rules WHERE request = ?", (name,))
 
     @contextmanager
     def _scopes(self) -> Generator[sqlite3.Connection, None, None]:
@@ -107,13 +136,18 @@ class Store:
                 raise StorageError(f"Unknown environment {name!r}")
 
     def set_var(self, key: str, value: str, env: str | None = None) -> None:
-        validate_key(key)
+        self.set_vars({key: value}, env)
+
+    def set_vars(self, values: Mapping[str, str], env: str | None = None) -> None:
+        """Commit a complete group of variable updates or none of them."""
+        for key in values:
+            validate_key(key)
         with self._scopes() as db:
             scope = _scope(db, env)
-            _ = db.execute(
+            _ = db.executemany(
                 """INSERT INTO variables(scope, key, value) VALUES (?, ?, ?)
                    ON CONFLICT(scope, key) DO UPDATE SET value = excluded.value""",
-                (scope, key, value),
+                ((scope, key, value) for key, value in values.items()),
             )
 
     def variables(self, env: str | None = None) -> dict[str, str]:
@@ -155,6 +189,12 @@ class Store:
         if env is not None:
             raise StorageError(f"Unknown environment {env!r}")
         return {}
+
+
+def _has_rules_table(db: sqlite3.Connection) -> bool:
+    return db.execute(
+        "SELECT 1 FROM sqlite_master WHERE type='table' AND name='capture_rules'"
+    ).fetchone() is not None
 
 
 def _check_env(name: str) -> None:

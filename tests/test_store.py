@@ -34,6 +34,31 @@ class StoreTest(unittest.TestCase):
             with self.assertRaisesRegex(StorageError, "Unknown request"):
                 method("a's request")
 
+    def test_rules_follow_request_lifecycle(self):
+        self.store.save("old", TEMPLATE)
+        self.assertEqual(self.store.load_with_rules("old"), (TEMPLATE, [], []))
+        self.store.save("a", TEMPLATE, headers=["tag=ETag"], paths=["id=$.id"])
+        self.assertEqual(Store(self.path).load_with_rules("a"), (TEMPLATE, ["tag=ETag"], ["id=$.id"]))
+        with self.assertRaises(StorageError):
+            self.store.save("a", TEMPLATE)
+        self.assertEqual(self.store.load_with_rules("a")[1], ["tag=ETag"])
+        self.store.save("a", TEMPLATE, replace=True)
+        self.assertEqual(self.store.load_with_rules("a"), (TEMPLATE, [], []))
+        self.store.save("a", TEMPLATE, replace=True, headers=["tag=ETag"])
+        self.store.delete("a")
+        with closing(sqlite3.connect(self.path)) as db:
+            self.assertEqual(db.execute("SELECT * FROM capture_rules").fetchall(), [])
+        self.assertEqual(self.store.load("old"), TEMPLATE)
+
+    def test_batch_rollback_on_second_write(self):
+        self.store.set_var("first", "old")
+        with closing(sqlite3.connect(self.path)) as db:
+            db.execute("CREATE TRIGGER stop BEFORE INSERT ON variables WHEN NEW.key = 'second' "
+                       "BEGIN SELECT RAISE(FAIL, 'test failure'); END")
+        with self.assertRaises(StorageError):
+            self.store.set_vars({"first": "new", "second": "value"})
+        self.assertEqual(self.store.variables(), {"first": "old"})
+
     def test_invalid_names(self):
         for name in ("", "  ", "\t", "two\nlines", "name\r"):
             with self.subTest(name=name), self.assertRaises(StorageError):

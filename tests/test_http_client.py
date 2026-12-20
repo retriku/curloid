@@ -7,7 +7,7 @@ import unittest
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from unittest.mock import patch
 
-from curloid.http_client import get
+from curloid.http_client import get, post
 from curloid.models import TransportError, ValidationError
 
 
@@ -25,6 +25,15 @@ class Handler(BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(b"body\x00\xff")
 
+    def do_POST(self):
+        data = self.rfile.read(int(self.headers["Content-Length"]))
+        self.server.posts.append((self.path, self.headers["Content-Type"], data))
+        self.send_response({"/redirect": 307, "/invalid": 422}.get(self.path, 201))
+        self.send_header("Location", "/other")
+        self.send_header("X-Trace", "created")
+        self.end_headers()
+        self.wfile.write(b"reply")
+
     def log_message(self, *args):
         pass
 
@@ -38,6 +47,7 @@ class TransportTest(unittest.TestCase):
         cls.addClassCleanup(server.server_close)
         cls.base = f"http://127.0.0.1:{server.server_port}"
         cls.paths = server.paths = []
+        cls.posts = server.posts = []
         thread = threading.Thread(target=server.serve_forever, daemon=True)
         thread.start()
         cls.addClassCleanup(thread.join)
@@ -59,6 +69,24 @@ class TransportTest(unittest.TestCase):
                 response = get(self.base + path)
                 self.assertEqual(response.status, code)
                 self.assertEqual(response.body_bytes, b"body\x00\xff")
+
+    def test_post_bytes_and_response_metadata(self):
+        data = "雪 & cake".encode()
+        response = post(self.base + "/create?q=a%2Fb", data, headers={"content-type": "test/custom"})
+        self.assertEqual(self.posts[-1], ("/create?q=a%2Fb", "test/custom", data))
+        self.assertEqual(response.status, 201)
+        self.assertEqual(response.body_bytes, b"reply")
+        self.assertIn(("X-Trace", "created"), response.headers)
+
+    def test_empty_post_no_redirect_or_retry(self):
+        for path, code in (("/redirect", 307), ("/invalid", 422)):
+            before = len(self.posts)
+            gets = len(self.paths)
+            response = post(self.base + path, b"")
+            self.assertEqual(response.status, code)
+            self.assertEqual(response.body_bytes, b"reply")
+            self.assertEqual(self.posts[before:], [(path, None, b"")])
+            self.assertEqual(len(self.paths), gets)
 
     def test_timeout(self):
         with self.assertRaisesRegex(TransportError, "timed out"):

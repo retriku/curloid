@@ -1,6 +1,6 @@
 # Curloid
 
-Curloid is a Python CLI for previewing and sending HTTP GET requests. Put variables in a URL once, then change their values at the command line. Curloid encodes each value so a slash in a user ID stays inside one path segment and an ampersand in a search term stays inside one query value.
+Curloid is a Python CLI for previewing and sending HTTP GET requests. Put variables in a URL once, then change their values at the command line. Curloid encodes path and query values so a slash in a user ID stays inside one path segment and an ampersand in a search term stays inside one query value.
 
 ## Quickstart
 
@@ -106,9 +106,36 @@ Use `env list` to see environments. Use `var list` for global names or `var list
 
 Avoid storing secrets. The database is plaintext and your shell history may retain arguments to both `var set` and `--var`.
 
+## Switch hosts with one saved request
+
+Put `{Host}` in the URL and store a host for each environment. These previews use a disposable database and send no traffic.
+
+```sh
+(
+  export CURLOID_DB="$(mktemp -d)/requests.sqlite3"
+  python3 -m curloid env create dev
+  python3 -m curloid env create prod
+  python3 -m curloid var set Host=example.org
+  python3 -m curloid var set Host=localhost --env dev
+  python3 -m curloid var set Host=api.example.org --env prod
+  python3 -m curloid save user 'https://{Host}:8443/users/{id}'
+  python3 -m curloid run --saved user --var id=42 --dry-run
+  python3 -m curloid run --saved user --var id=42 --env dev --dry-run
+  python3 -m curloid run --saved user --var id=42 --env prod --dry-run
+  python3 -m curloid run --saved user --var id=42 --env prod --var 'Host=[::1]' --dry-run
+  python3 -m curloid run --saved user --var id=42 --env prod --dry-run
+)
+```
+
+The host changes from `example.org` to `localhost`, then `api.example.org`, then `[::1]`, and back to `api.example.org`. The port stays at 8443. Check the preview before sending a request to a new host.
+
+Use an ASCII DNS name, `localhost`, an IPv4 address or a bracketed IPv6 address for the whole host. A subdomain variable such as `{region}` in `https://{region}.example.org/` takes a single DNS label such as `us-east`. Labels may contain letters, digits and interior hyphens. Variable names are case-sensitive, so `Host` and `host` are distinct.
+
+Keep the scheme and any port in the template. Host values cannot include a scheme, credentials, port, path, query or fragment. An empty host is invalid even when it overrides a valid default.
+
 ## URL variables
 
-- Use an absolute HTTP or HTTPS URL. Place `{name}` in a path or query value. Keep the host, scheme and query keys fixed.
+- Use an absolute HTTP or HTTPS URL. Place `{name}` in the host, a path or a query value. Keep the scheme, port and query keys fixed.
 - Start names with an ASCII letter or underscore. Subsequent characters may also include digits and hyphens.
 - Supply each override once with `--var 'name=value'`, even for repeated placeholders. Duplicate or unexpected overrides produce errors. Unrelated stored values are ignored.
 - Pass raw values. Existing percent escapes in the template stay intact. Quote the template so your shell preserves braces and ampersands.

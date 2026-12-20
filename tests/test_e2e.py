@@ -16,6 +16,7 @@ from unittest.mock import patch
 class RecordingHandler(BaseHTTPRequestHandler):
     def do_GET(self):
         self.server.targets.append(self.path)
+        self.server.hosts.append(self.headers["Host"])
         self.send_response(404 if self.path == "/missing" else 200)
         self.end_headers()
         self.wfile.write(self.path.encode("ascii"))
@@ -32,6 +33,8 @@ class WorkflowTest(unittest.TestCase):
         with patch("socket.getfqdn", return_value="localhost"):
             server = self.enterContext(HTTPServer(("127.0.0.1", 0), RecordingHandler))
         self.base = f"http://127.0.0.1:{server.server_port}"
+        self.port = server.server_port
+        self.hosts = server.hosts = []
         self.targets = server.targets = []
         thread = threading.Thread(target=server.serve_forever, args=(0.05,), daemon=True)
         thread.start()
@@ -126,4 +129,38 @@ class WorkflowTest(unittest.TestCase):
         self.cli("run", url, "--env", "dev", "--var", "id=5", status=1)
         self.cli("var", "unset", "id")
         self.cli("run", url, status=2)
+        self.assertEqual(self.targets, [])
+
+    def test_saved_host_selection(self):
+        template = f"http://{{Host}}:{self.port}/users/{{id}}?q={{term}}"
+        self.cli("save", "user", template)
+        self.cli("var", "set", "Host=127.0.0.1")
+        for env, host in (("dev", "localhost"), ("prod", "127.0.0.1")):
+            self.cli("env", "create", env)
+            self.cli("var", "set", "Host=" + host, "--env", env)
+        run = ("run", "--saved", "user", "--var", "id=a/b", "--var", "term=tea & cake")
+        target = "/users/a%2Fb?q=tea%20%26%20cake"
+        preview = self.cli(*run, "--env", "dev", "--dry-run")
+        self.assertEqual(preview.stdout.decode(), f"http://localhost:{self.port}{target}\n")
+        self.assertEqual(self.targets, [])
+        self.cli(*run, "--env", "dev")
+        self.cli(*run, "--env", "prod")
+        self.cli(*run, "--env", "prod", "--var", "Host=localhost")
+        self.cli(*run, "--env", "prod")
+        self.cli(*run)
+        hosts = ["localhost", "127.0.0.1", "localhost", "127.0.0.1", "127.0.0.1"]
+        self.assertEqual(self.hosts, [f"{host}:{self.port}" for host in hosts])
+        self.assertEqual(self.targets, [target] * len(hosts))
+
+    def test_invalid_host_never_sends(self):
+        self.cli("save", "user", f"http://{{host}}:{self.port}/")
+        run = ("run", "--saved", "user")
+        self.cli(*run, status=2)
+        self.cli("var", "set", "host=127.0.0.1")
+        for host in ("", "user@localhost", "localhost:80", "localhost/", "localhost?x",
+                     "localhost#x", "https://localhost", "bad..name"):
+            with self.subTest(host=host):
+                self.cli(*run, "--var", "host=" + host, status=2)
+        self.cli("var", "set", "host=localhost/path")
+        self.cli(*run, "--dry-run", status=2)
         self.assertEqual(self.targets, [])

@@ -7,7 +7,7 @@ import unittest
 from contextlib import closing
 from pathlib import Path
 
-from curloid.models import StorageError
+from curloid.models import PostBody, StorageError
 from curloid.store import Store
 
 
@@ -87,6 +87,20 @@ class StoreTest(unittest.TestCase):
         for bad in ("", " ", "name ", "two\nlines"):
             with self.assertRaises(StorageError):
                 self.store.save_message(bad, payload)
+
+    def test_post_replacement_and_legacy_get(self):
+        self.store.save("old", TEMPLATE)
+        self.assertIsNone(self.store.load_http("old")[-1])
+        for body in (PostBody(), PostBody(""), PostBody("雪"), PostBody('{"id":"{id}"}', True)):
+            self.store.save("item", TEMPLATE, replace=True, post_body=body)
+            self.assertEqual(Store(self.path).load_http("item")[-1], body)
+        self.assertIsNone(self.store.load_http("old")[-1])
+        self.store.save("item", TEMPLATE, replace=True)
+        self.assertIsNone(self.store.load_http("item")[-1])
+        self.store.save("item", TEMPLATE, replace=True, post_body=PostBody())
+        self.store.delete("item")
+        self.store.save("item", TEMPLATE)
+        self.assertIsNone(self.store.load_http("item")[-1])
 
     def test_invalid_names(self):
         for name in ("", "  ", "\t", "two\nlines", "name\r"):

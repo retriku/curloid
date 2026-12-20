@@ -1,5 +1,6 @@
 """Exercise the CLI in fresh processes with an isolated database and server."""
 
+import json
 import os
 import sqlite3
 import subprocess
@@ -14,6 +15,15 @@ from unittest.mock import patch
 
 
 class RecordingHandler(BaseHTTPRequestHandler):
+    def do_POST(self):
+        self.server.targets.append(self.path)
+        self.server.received.append(self.headers)
+        self.server.bodies.append(self.rfile.read(int(self.headers["Content-Length"])))
+        self.send_response(201)
+        self.send_header("X-Request-ID", "created")
+        self.end_headers()
+        self.wfile.write(b'{"id":42}')
+
     def do_GET(self):
         self.server.received.append(self.headers)
         self.server.targets.append(self.path)
@@ -41,6 +51,7 @@ class WorkflowTest(unittest.TestCase):
         self.base = f"http://127.0.0.1:{server.server_port}"
         self.port = server.server_port
         self.received = server.received = []
+        self.bodies = server.bodies = []
         self.hosts = server.hosts = []
         self.targets = server.targets = []
         thread = threading.Thread(target=server.serve_forever, args=(0.05,), daemon=True)
@@ -57,6 +68,46 @@ class WorkflowTest(unittest.TestCase):
         )
         self.assertEqual(result.returncode, status, result.stderr)
         return result
+
+    def test_saved_json_post_and_scoped_capture(self):
+        self.cli("env", "create", "dev")
+        self.cli("var", "set", "team=a/b", "--env", "dev")
+        self.cli("var", "set", "name=雪")
+        self.cli("save", "create", self.base + "/{team}", "-X", "post",
+                 "--json", '{"name":"{name}","team":"{team}"}', "-H", "X-Team: {team}",
+                 "--capture-header", "ref=X-Request-ID", "--capture-json", "id=$.id")
+        run = ("run", "--saved", "create", "--env", "dev")
+        preview = self.cli(*run, "--dry-run")
+        self.assertEqual(preview.stdout.decode().strip(), self.base + "/a%2Fb")
+        self.assertEqual(self.targets, [])
+        name = 'A "quoted" 雪\n{team}'
+        result = self.cli(*run, "--var", "name=" + name)
+        self.assertEqual(result.stdout, b'{"id":42}')
+        self.assertEqual(result.stderr, b"HTTP 201\n")
+        self.assertEqual(json.loads(self.bodies[0]), {"name": name, "team": "a/b"})
+        self.assertEqual(self.received[0]["X-Team"], "a/b")
+        self.assertEqual(self.received[0]["Content-Type"], "application/json")
+        self.cli("run", self.base + "/{ref}/{id}", "--env", "dev")
+        self.assertEqual(self.targets, ["/a%2Fb", "/created/42"])
+        self.cli(*run, "-X", "GET", status=1)
+        # The GET response is plain text, so the saved JSON capture fails.
+        self.assertEqual(len(self.bodies), 1)
+        self.assertIsNone(self.received[-1].get("Content-Type"))
+        self.cli(*run, "-d", "raw={team}", "-H", "content-type: application/custom")
+        self.assertEqual(self.bodies[-1], b"raw=a/b")
+        self.assertEqual(self.received[-1].get_all("Content-Type"), ["application/custom"])
+        self.cli(*run)
+        self.assertEqual(json.loads(self.bodies[-1])["name"], "雪")
+
+    def test_post_selection_and_validation(self):
+        for flags in (("-X", "GET", "-d", "x"), ("--json", "{"), ("--json", "{}", "-d", "x"),
+                      ("-d", "{missing}"), ("--json", '{"name":"{missing}"}')):
+            self.cli("run", self.base, *flags, status=2)
+        self.assertEqual(self.targets, [])
+        self.cli("run", self.base, "--method", "POST")
+        self.cli("run", self.base, "--data", "café")
+        self.assertEqual(self.bodies, [b"", "café".encode()])
+        self.assertEqual(self.received[-1]["Content-Type"], "text/plain; charset=utf-8")
 
     def test_saved_headers_use_current_captures_without_url_encoding(self):
         self.cli("env", "create", "dev")

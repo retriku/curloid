@@ -20,6 +20,19 @@ def get(
     url: str, timeout: float = 10, *, headers: dict[str, str] | None = None
 ) -> Response:
     """Perform one GET with a per-operation timeout, without following redirects."""
+    return _request(url, None, timeout, headers)
+
+
+def post(
+    url: str, body: bytes, timeout: float = 10, *, headers: dict[str, str] | None = None
+) -> Response:
+    """Perform a single POST, including an explicitly empty body."""
+    return _request(url, body, timeout, headers)
+
+
+def _request(
+    url: str, body: bytes | None, timeout: float, headers: dict[str, str] | None
+) -> Response:
     validate(url)
     if "{" in url:
         raise ValidationError("Resolve URL variables before sending")
@@ -44,7 +57,10 @@ def get(
     target = quote(target, safe="/?:@!$&'()*+,;=%[]")
     try:
         with closing(connection_type(host, port, timeout=timeout)) as conn:
-            conn.request("GET", target, headers=fields)
+            if body is None:
+                conn.request("GET", target, headers=fields)
+            else:
+                conn.request("POST", target, body=body, headers=fields)
             with conn.getresponse() as response:
                 return Response(response.status, response.read(), tuple(response.getheaders()))
     except TimeoutError:

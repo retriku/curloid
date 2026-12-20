@@ -4,6 +4,14 @@ from dataclasses import dataclass
 
 
 @dataclass(frozen=True)
+class PostBody:
+    """An explicit POST, optionally carrying a text or JSON template."""
+
+    template: str | None = None
+    is_json: bool = False
+
+
+@dataclass(frozen=True)
 class Response:
     status: int
     body_bytes: bytes

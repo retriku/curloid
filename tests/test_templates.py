@@ -12,6 +12,24 @@ class TemplateTest(unittest.TestCase):
             with self.subTest(url=url):
                 self.assertEqual(resolve(url, {}), url)
 
+    def test_literal_hosts_preserve_spelling_and_ports(self):
+        for host in ("[::1]", "[2001:db8::1]:8080", "127.0.0.1:8000", "Bücher.example.",
+                     "xn--bcher-kva.example:443", "example.org.:8443", "localhost"):
+            with self.subTest(host=host):
+                self.assertEqual(resolve(f"https://{host}/{{id}}", {"id": "42"}),
+                                 f"https://{host}/42")
+        self.assertEqual(resolve("https://{region}.bücher.example.:8443", {"region": "eu"}),
+                         "https://eu.bücher.example.:8443")
+
+    def test_malformed_literal_hosts_are_rejected(self):
+        for host in ("bad..name", "-bad.example", "bad-.example:80", ".example",
+                     "example..", "bad_name", "a" * 64 + ".com", "999.0.0.1"):
+            with self.subTest(host=host):
+                with self.assertRaises(ValidationError):
+                    validate(f"https://{host}/")
+                with self.assertRaises(ValidationError):
+                    resolve(f"https://{host}/users/{{id}}", {"id": "42"})
+
     def test_repeated_values_unicode_and_existing_escapes(self):
         self.assertEqual(
             resolve("https://example.org/a%20b/{x}/{x}?q={x}&n=%2B", {"x": "雪+%/"}),

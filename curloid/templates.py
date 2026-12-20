@@ -34,10 +34,23 @@ def _validate_host(host: str) -> None:
         raise ValidationError("Invalid hostname")
 
 
+def _validate_literal_host(host: str) -> None:
+    """Check DNS labels in ASCII form while retaining the original URL text."""
+    if host.startswith("["):
+        _validate_host(host)
+        return
+    try:
+        ascii_host = host.encode("idna").decode("ascii")
+    except UnicodeError:
+        raise ValidationError("Invalid hostname") from None
+    _validate_host(ascii_host.removesuffix("."))
+
+
 def _resolve_host(host: str, values: Mapping[str, str]) -> str:
     whole = _PLACEHOLDER.fullmatch(host)
     if whole:
         resolved = values[whole[1]]
+        _validate_host(resolved)
     else:
         def label(match: re.Match[str]) -> str:
             value = values[match[1]]
@@ -46,7 +59,7 @@ def _resolve_host(host: str, values: Mapping[str, str]) -> str:
             return value
 
         resolved = _PLACEHOLDER.sub(label, host)
-    _validate_host(resolved)
+        _validate_literal_host(resolved)
     return resolved
 
 
@@ -59,7 +72,7 @@ def validate(template: str) -> None:
     try:
         parts = urlsplit(template)
         # urllib checks port syntax and range only when the property is read.
-        _ = parts.port
+        port = parts.port
     except ValueError:
         raise ValidationError("Invalid URL host or port") from None
     if parts.scheme not in ("http", "https") or not parts.hostname:
@@ -70,9 +83,8 @@ def validate(template: str) -> None:
         raise ValidationError("Missing port number")
 
     # netloc preserves variable case, whereas hostname lowercases it.
-    if "{" in parts.netloc:
-        host = parts.netloc.partition(":")[0]
-        _validate_host(_PLACEHOLDER.sub("x", host))
+    host = parts.netloc.rsplit(":", 1)[0] if port is not None else parts.netloc
+    _validate_literal_host(_PLACEHOLDER.sub("x", host))
 
     forbidden = [parts.fragment]
     for field in parts.query.split("&"):

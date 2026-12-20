@@ -8,7 +8,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from unittest.mock import patch
 
 from curloid.http_client import get
-from curloid.models import Response, TransportError, ValidationError
+from curloid.models import TransportError, ValidationError
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -19,6 +19,9 @@ class Handler(BaseHTTPRequestHandler):
             return
         status = {"/missing": 404, "/error": 500}.get(self.path, 200)
         self.send_response(status)
+        self.send_header("X-Trace", "first")
+        self.send_header("x-trace", "second")
+        self.send_header("X-Empty", "")
         self.end_headers()
         self.wfile.write(b"body\x00\xff")
 
@@ -42,13 +45,20 @@ class TransportTest(unittest.TestCase):
 
     def test_exact_target(self):
         path = "/users/a%2Fb?q=tea%20%26%20cake&q=2"
-        self.assertEqual(get(self.base + path + "#local"), Response(200, b"body\x00\xff"))
+        response = get(self.base + path + "#local")
+        self.assertEqual(response.status, 200)
+        self.assertEqual(response.body_bytes, b"body\x00\xff")
+        self.assertEqual(response.headers[-3:], (
+            ("X-Trace", "first"), ("x-trace", "second"), ("X-Empty", ""),
+        ))
         self.assertEqual(self.paths[-1], path)
 
     def test_http_errors_preserve_body(self):
         for path, code in (("/missing", 404), ("/error", 500)):
             with self.subTest(path=path):
-                self.assertEqual(get(self.base + path), Response(code, b"body\x00\xff"))
+                response = get(self.base + path)
+                self.assertEqual(response.status, code)
+                self.assertEqual(response.body_bytes, b"body\x00\xff")
 
     def test_timeout(self):
         with self.assertRaisesRegex(TransportError, "timed out"):

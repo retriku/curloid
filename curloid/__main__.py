@@ -26,6 +26,7 @@ class Arguments(argparse.Namespace):
     header: list[str] = field(default_factory=list)
     capture_header: list[str] = field(default_factory=list)
     capture_json: list[str] = field(default_factory=list)
+    text: str = ""
     assignment: str = ""
     key: str = ""
     name: str = ""
@@ -60,17 +61,32 @@ def _run(args: Arguments, store: Store) -> None:
         headers = saved_headers + headers
         paths = saved_paths + paths
     validate_captures(headers, paths)
-    url_keys = placeholders(template)
+    websocket = args.command == "ws"
+    if websocket:
+        for name in outgoing:
+            if name.lower() in ("connection", "upgrade") or name.lower().startswith("sec-websocket-"):
+                raise ValidationError("WebSocket handshake headers are managed automatically")
+    url_keys = placeholders(template, websocket=websocket)
     header_only = header_keys(outgoing) - url_keys
     missing = (url_keys | header_only) - values.keys()
     if args.env is not None or missing:
         defaults = store.defaults(args.env)
         values.update({key: defaults[key] for key in missing if key in defaults})
     # Keep URL validation for unknown overrides, excluding only header-specific keys.
-    url = resolve(template, {key: value for key, value in values.items() if key not in header_only})
+    url_values = {key: value for key, value in values.items() if key not in header_only}
+    url = resolve(template, url_values, websocket=websocket)
     resolved_headers = resolve_headers(outgoing, values)
     if args.dry_run:
         print(url)
+        return
+    if websocket:
+        try:
+            from .ws_session import run_session
+        except ImportError:
+            raise TransportError(
+                "WebSocket support requires websockets. Run python3 -m pip install -r requirements-ws.txt"
+            ) from None
+        run_session(url, resolved_headers, args.timeout, store)
         return
     response = get(url, timeout=args.timeout, headers=resolved_headers)
     print(f"HTTP {response.status}", file=sys.stderr)
@@ -83,7 +99,7 @@ def _run(args: Arguments, store: Store) -> None:
 
 def main() -> None:
     parser = argparse.ArgumentParser(
-        prog="curloid", allow_abbrev=False, description="Send GET requests and reuse URL templates."
+        prog="curloid", allow_abbrev=False, description="Send HTTP requests and open live WebSocket sessions."
     )
     _ = parser.add_argument(
         "--db", type=Path,
@@ -94,19 +110,36 @@ def main() -> None:
     source = run.add_mutually_exclusive_group(required=True)
     _ = source.add_argument("url", metavar="URL", nargs="?")
     _ = source.add_argument("--saved", metavar="NAME", help="Use a saved template")
-    _ = run.add_argument("--env", metavar="NAME", help="Use this environment for this run only")
-    _ = run.add_argument("--var", action="append", default=[], metavar="NAME=VALUE")
-    _ = run.add_argument("--timeout", type=float, default=10, help="Timeout in seconds (default 10)")
-    _ = run.add_argument("--dry-run", action="store_true", help="Print the URL without sending")
+    ws = commands.add_parser(
+        "ws", allow_abbrev=False, help="Open a WebSocket session",
+        epilog="Type text, /send NAME, /list, /help or /quit. Incoming messages appear immediately.",
+    )
+    _ = ws.add_argument("url", metavar="URL", help="ws:// or wss:// URL template")
+    for command in (run, ws):
+        _ = command.add_argument("--env", metavar="NAME", help="Use this environment for this run only")
+        _ = command.add_argument("--var", action="append", default=[], metavar="NAME=VALUE")
+        _ = command.add_argument("--timeout", type=float, default=10,
+                                 help="Timeout in seconds (default 10, opening and closing for ws)")
+        _ = command.add_argument("--dry-run", action="store_true", help="Print the URL without sending")
+    message = commands.add_parser("message", allow_abbrev=False, help="Manage WebSocket text messages")
+    actions = message.add_subparsers(dest="action", required=True)
+    save_message = actions.add_parser("save", allow_abbrev=False, help="Save a reusable text or JSON payload")
+    _ = save_message.add_argument("name", metavar="NAME")
+    _ = save_message.add_argument("text", metavar="TEXT")
+    _ = save_message.add_argument("--replace", action="store_true", help="Overwrite an existing message")
+    _ = actions.add_parser("list", allow_abbrev=False, help="List message names")
+    remove_message = actions.add_parser("delete", allow_abbrev=False, help="Delete a saved message")
+    _ = remove_message.add_argument("name", metavar="NAME")
     save = commands.add_parser("save", allow_abbrev=False, help="Save a named URL template")
     _ = save.add_argument("name", metavar="NAME")
     _ = save.add_argument("url", metavar="URL")
     _ = save.add_argument("--replace", action="store_true", help="Overwrite an existing name")
-    for command in (run, save):
+    for command in (run, save, ws):
         _ = command.add_argument(
             "-H", "--header", action="append", default=[], metavar="NAME: VALUE",
             help="Send a request header, e.g. 'Authorization: Bearer {token}' (repeatable)",
         )
+    for command in (run, save):
         _ = command.add_argument(
             "--capture-header", action="append", default=[], metavar="KEY=HEADER",
             help="Store the first matching response header after a 2xx response (repeatable)",
@@ -150,6 +183,14 @@ def main() -> None:
                 print(name)
         elif args.command == "delete":
             store.delete(args.name)
+        elif args.command == "message":
+            if args.action == "save":
+                store.save_message(args.name, args.text, args.replace)
+            elif args.action == "delete":
+                store.delete_message(args.name)
+            else:
+                for name in store.message_names():
+                    print(name)
         elif args.command == "env":
             if args.action == "create":
                 store.create_env(args.name)

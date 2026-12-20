@@ -63,9 +63,10 @@ def _resolve_host(host: str, values: Mapping[str, str]) -> str:
     return resolved
 
 
-def _validate_scheme(scheme: str) -> None:
-    if not scheme.isascii() or scheme.lower() not in ("http", "https"):
-        raise ValidationError("Expected HTTP or HTTPS as the URL scheme")
+def _validate_scheme(scheme: str, websocket: bool) -> None:
+    allowed = ("ws", "wss") if websocket else ("http", "https")
+    if not scheme.isascii() or scheme.lower() not in allowed:
+        raise ValidationError(f"Expected {allowed[0]} or {allowed[1]} as the URL scheme")
 
 
 def _validate_port(port: str) -> None:
@@ -78,24 +79,26 @@ def _validate_port(port: str) -> None:
     raise ValidationError("Expected a decimal port from 1 to 65535")
 
 
-def _parse(template: str) -> tuple[str, str, str, str]:
+def _parse(template: str, websocket: bool) -> tuple[str, str, str, str]:
     """Return original scheme, host, port and suffix, preserving placeholder case."""
     if re.search(r"[\s\x00-\x1f\x7f\\]", template):
         raise ValidationError("URL contains whitespace, control characters or backslashes")
     if re.search(r"%(?![0-9A-Fa-f]{2})", template):
         raise ValidationError("Invalid percent escape in URL")
+    if websocket and "#" in template:
+        raise ValidationError("WebSocket URLs cannot contain fragments")
     scheme, separator, rest = template.partition("://")
     if not separator:
-        raise ValidationError("Expected an absolute HTTP or HTTPS URL with a host")
+        raise ValidationError("Expected an absolute URL with a host")
     if not _PLACEHOLDER.fullmatch(scheme):
-        _validate_scheme(scheme)
+        _validate_scheme(scheme, websocket)
     try:
         # urlsplit requires a literal scheme. Avoid its numeric-only port accessor.
         parts = urlsplit("http://" + rest)
     except ValueError:
         raise ValidationError("Invalid URL host or port") from None
     if not parts.hostname:
-        raise ValidationError("Expected an absolute HTTP or HTTPS URL with a host")
+        raise ValidationError("Expected an absolute URL with a host")
     if parts.username is not None:
         raise ValidationError("Embedded credentials are not allowed")
 
@@ -118,7 +121,7 @@ def _parse(template: str) -> tuple[str, str, str, str]:
     return scheme, host, port, rest[len(parts.netloc):]
 
 
-def _expand_base(template: str, values: Mapping[str, str] | None = None) -> str:
+def _expand_base(template: str, websocket: bool, values: Mapping[str, str] | None = None) -> str:
     """Expand only a complete leading base, leaving scheme placeholders alone."""
     match = _PLACEHOLDER.match(template)
     if not match:
@@ -129,31 +132,31 @@ def _expand_base(template: str, values: Mapping[str, str] | None = None) -> str:
 
     if values is None:
         # Validate suffix syntax offline before a saved template has any values.
-        return "https://example.invalid" + suffix
+        return ("wss" if websocket else "https") + "://example.invalid" + suffix
 
     base = values[match[1]]
     if any(char in base for char in "?#{}"):
         raise ValidationError("Base URL cannot contain a query, fragment or placeholders")
-    _ = _parse(base)
+    _ = _parse(base, websocket)
     if suffix.startswith("/"):
         return base.rstrip("/") + "/" + suffix.lstrip("/")
     return base + suffix
 
 
-def validate(template: str) -> None:
+def validate(template: str, *, websocket: bool = False) -> None:
     """Check all URL components without requiring variable values."""
-    _ = _parse(_expand_base(template))
+    _ = _parse(_expand_base(template, websocket), websocket)
 
 
-def placeholders(template: str) -> set[str]:
+def placeholders(template: str, *, websocket: bool = False) -> set[str]:
     """Return the names required by a valid template."""
-    validate(template)
+    validate(template, websocket=websocket)
     return set(_PLACEHOLDER.findall(template))
 
 
-def resolve(template: str, values: Mapping[str, str]) -> str:
+def resolve(template: str, values: Mapping[str, str], *, websocket: bool = False) -> str:
     """Validate the template and substitute encoded path and query values."""
-    required = placeholders(template)
+    required = placeholders(template, websocket=websocket)
     missing = required - values.keys()
     unexpected = values.keys() - required
     errors: list[str] = []
@@ -164,10 +167,10 @@ def resolve(template: str, values: Mapping[str, str]) -> str:
     if errors:
         raise ValidationError("; ".join(errors))
 
-    scheme, host, port, suffix = _parse(_expand_base(template, values))
+    scheme, host, port, suffix = _parse(_expand_base(template, websocket, values), websocket)
     if match := _PLACEHOLDER.fullmatch(scheme):
         scheme = values[match[1]]
-        _validate_scheme(scheme)
+        _validate_scheme(scheme, websocket)
     if "{" in host:
         host = _resolve_host(host, values)
     if match := _PLACEHOLDER.fullmatch(port):

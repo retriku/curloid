@@ -238,7 +238,7 @@ If `token` is already set in `dev`, use it directly in an outgoing header.
 python3 -m curloid run '{baseUrl}/users' --env dev -H 'Authorization: Bearer {token}'
 ```
 
-For a reusable workflow, suppose your development API returns an `access_token` field from a GET to `/session`. Adjust the endpoint and JSONPath to match your API. These commands assume you have already set `baseUrl` in `dev`.
+For a reusable workflow, suppose your development API returns a 2xx response with an `access_token` field from a GET to `/session` without redirecting. Adjust the endpoint and JSONPath to match your API. These commands assume you have already set `baseUrl` in `dev`.
 
 ```sh
 python3 -m curloid save session '{baseUrl}/session' --capture-json 'token=$.access_token'
@@ -250,7 +250,7 @@ python3 -m curloid run --saved session --env dev > /dev/null &&
   python3 -m curloid run --saved privateUsers --env dev
 ```
 
-If the server returns the raw token in a response header, use `--capture-header token=X-Access-Token` in place of `--capture-json`. Run the session request again to refresh the token. Check its exit status before continuing because a failed capture leaves the previous value in place.
+If the server returns the raw token in a response header, use `--capture-header token=X-Access-Token` in place of `--capture-json`. Run the session request again to refresh the token. A failed capture leaves the previous value in place. A redirect also skips capture but exits with status 0, so `&&` can still send an older token. If the endpoint may redirect, run the commands separately and confirm a 2xx status and a successful exit before sending the second request.
 
 - `--header` and `-H` accept a literal header name and a value with zero or more placeholders. Values are substituted once without URL encoding. A one-run `--var` takes precedence over environment and global values.
 - A header on `run --saved` overrides the same saved name for that run, ignoring case. Duplicate names within a single command are rejected. Saving with `--replace` replaces all header templates and capture rules along with the URL.

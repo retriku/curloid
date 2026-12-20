@@ -73,6 +73,21 @@ class StoreTest(unittest.TestCase):
             self.store.set_vars({"first": "new", "second": "value"})
         self.assertEqual(self.store.variables(), {"first": "old"})
 
+    def test_literal_message_body_across_sessions(self):
+        payload = '  {"channel":"{id}"}\n雪  '
+        self.store.save_message("join room", payload)
+        with self.assertRaises(StorageError):
+            self.store.save_message("join room", "change")
+        self.assertEqual(Store(self.path).load_message("join room"), payload)
+        self.store.save_message("join room", "", replace=True)
+        self.assertEqual(self.store.load_message("join room"), "")
+        self.store.delete_message("join room")
+        with self.assertRaises(StorageError):
+            self.store.load_message("join room")
+        for bad in ("", " ", "name ", "two\nlines"):
+            with self.assertRaises(StorageError):
+                self.store.save_message(bad, payload)
+
     def test_invalid_names(self):
         for name in ("", "  ", "\t", "two\nlines", "name\r"):
             with self.subTest(name=name), self.assertRaises(StorageError):

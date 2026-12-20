@@ -20,6 +20,7 @@ Issue #1 provides help and interface stubs. The CLI reports an error for unfinis
 ## Shared interfaces
 
 - `templates.validate(template)` checks an HTTP(S) template offline. It returns None on success. `templates.resolve(template, values)` validates and encodes substitutions in path segments and query values. Both raise `ValidationError` on invalid input.
-- `http_client.get(url, timeout=10)` takes a resolved URL and a timeout in seconds. Return `Response(status, body_bytes)` even for HTTP errors. Reject unsupported schemes with `ValidationError` and report network failures with `TransportError`.
+- `http_client.get(url, timeout=10)` takes a resolved URL and a timeout in seconds. Return `Response(status, body_bytes, headers)` even for HTTP errors. Reject unsupported schemes with `ValidationError` and report network failures with `TransportError`.
 - `Store(path)` takes a database filename. `save(name, template, replace=False)` stores the original template. `load(name)` returns it, `names()` returns sorted names and `delete(name)` removes one entry. Report blank names, unintended overwrites, missing entries and database failures with `StorageError`.
-- All three errors inherit from `CurloidError` in `curloid/models.py`. The CLI handles these failures and presents their messages on stderr.
+- `capture.validate_captures(headers, paths)` checks rules before sending. `capture.extract(response, headers, paths)` returns a variable dictionary or raises `CaptureError`. The CLI calls `Store.set_vars(values, env)` once per successful capture group. `Store.load_with_rules(name)` returns the URL and both rule lists.
+- These errors inherit from `CurloidError` in `curloid/models.py`. The CLI handles these failures and presents their messages on stderr.

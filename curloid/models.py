@@ -7,6 +7,7 @@ from dataclasses import dataclass
 class Response:
     status: int
     body_bytes: bytes
+    headers: tuple[tuple[str, str], ...] = ()
 
 
 class CurloidError(Exception):

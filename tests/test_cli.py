@@ -42,12 +42,19 @@ class CommandTest(unittest.TestCase):
         self.assertEqual(self.store.method_calls, [])
 
     def test_saved_request_preserves_error_body(self):
-        self.store.load.return_value = "https://example.org/{id}"
+        self.store.load_with_rules.return_value = ("https://example.org/{id}", ["tag=ETag"], [])
         self.get.return_value = Response(404, b"missing")
         result = self.invoke("run", "--saved", "item", "--var", "id=42", status=1)
         self.assertEqual(result, (b"missing", "HTTP 404\n"))
-        self.store.load.assert_called_once_with("item")
+        self.store.load_with_rules.assert_called_once_with("item")
         self.get.assert_called_once_with("https://example.org/42", timeout=10)
+
+    def test_capture_is_opt_in_and_only_commits_on_success(self):
+        for status in (200, 302, 500):
+            self.get.return_value = Response(status, b"data", (("ETag", "v2"),))
+            self.invoke("run", "https://example.org", "--capture-header", "tag=ETag",
+                        status=int(status >= 400))
+        self.store.set_vars.assert_called_once_with({"tag": "v2"}, None)
 
     def test_storage_commands_never_send(self):
         url = "https://example.org/{id}"
@@ -58,7 +65,8 @@ class CommandTest(unittest.TestCase):
         self.assertEqual(self.invoke("list"), (b"a\nitem\n", ""))
         self.invoke("delete", "item")
         self.assertEqual(self.store.method_calls, [
-            call.save("item", url, replace=False), call.save("item", url, replace=True),
+            call.save("item", url, replace=False, headers=[], paths=[]),
+            call.save("item", url, replace=True, headers=[], paths=[]),
             call.names(), call.delete("item"),
         ])
         self.get.assert_not_called()
@@ -83,7 +91,7 @@ class CommandTest(unittest.TestCase):
         self.assertEqual(self.store.method_calls, [call.defaults(None)])
 
     def test_storage_failure_prevents_request(self):
-        self.store.load.side_effect = StorageError("Unknown request")
+        self.store.load_with_rules.side_effect = StorageError("Unknown request")
         self.assertEqual(self.invoke("run", "--saved", "missing", status=1),
                          (b"", "curloid: Unknown request\n"))
         self.get.assert_not_called()

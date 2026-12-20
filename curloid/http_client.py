@@ -41,7 +41,7 @@ def get(url: str, timeout: float = 10) -> Response:
         with closing(connection_type(host, port, timeout=timeout)) as conn:
             conn.request("GET", target)
             with conn.getresponse() as response:
-                return Response(response.status, response.read())
+                return Response(response.status, response.read(), tuple(response.getheaders()))
     except TimeoutError:
         raise TransportError("Request timed out") from None
     except ssl.SSLError:

@@ -4,8 +4,9 @@ import sqlite3
 from collections.abc import Generator, Iterable, Mapping, Sequence
 from contextlib import closing, contextmanager
 from pathlib import Path
+from typing import cast
 
-from .models import StorageError, ValidationError
+from .models import PostBody, StorageError, ValidationError
 from .templates import validate_key
 
 
@@ -46,7 +47,7 @@ class Store:
     def save(
         self, name: str, template: str, replace: bool = False, *,
         headers: Sequence[str] = (), paths: Sequence[str] = (),
-        request_headers: Sequence[str] = (),
+        request_headers: Sequence[str] = (), post_body: PostBody | None = None,
     ) -> None:
         """Save the original template, overwriting only with explicit consent."""
         _check_name(name)
@@ -60,7 +61,7 @@ class Store:
                 raise StorageError(f"Request {name!r} already exists. Use --replace to overwrite it.")
 
             # Keep all per-request rules in the existing transaction and schema.
-            if headers or paths or request_headers:
+            if headers or paths or request_headers or post_body is not None:
                 _ = db.execute(
                     """CREATE TABLE IF NOT EXISTS capture_rules (
                         request TEXT NOT NULL, kind TEXT NOT NULL, assignment TEXT NOT NULL
@@ -68,6 +69,14 @@ class Store:
                 )
             if _has_rules_table(db):
                 _ = db.execute("DELETE FROM capture_rules WHERE request = ?", (name,))
+                if post_body is not None:
+                    kind = "post_json" if post_body.is_json else "post_data"
+                    if post_body.template is None:
+                        kind = "post"
+                    _ = db.execute(
+                        "INSERT INTO capture_rules VALUES (?, ?, ?)",
+                        (name, kind, post_body.template or ""),
+                    )
                 groups = (("header", headers), ("json", paths), ("request_header", request_headers))
                 for kind, rules in groups:
                     _ = db.executemany(
@@ -83,7 +92,13 @@ class Store:
         return template, headers, paths
 
     def load_request(self, name: str) -> tuple[str, list[str], list[str], list[str]]:
-        """Read the URL, both capture lists and outgoing templates from a single snapshot."""
+        template, headers, paths, outgoing, _ = self.load_http(name)
+        return template, headers, paths, outgoing
+
+    def load_http(
+        self, name: str,
+    ) -> tuple[str, list[str], list[str], list[str], PostBody | None]:
+        """Read a request in one snapshot. A missing POST rule means a legacy GET."""
         _check_name(name)
         with self._connect() as db:
             _ = db.execute("BEGIN")
@@ -91,12 +106,22 @@ class Store:
             if not templates:
                 raise StorageError(f"Unknown request {name!r}")
             if not _has_rules_table(db):
-                return templates[0], [], [], []
-            query = "SELECT assignment FROM capture_rules WHERE request = ? AND kind = ? ORDER BY rowid"
-            headers = _column(db.execute(query, (name, "header")))
-            paths = _column(db.execute(query, (name, "json")))
-            outgoing = _column(db.execute(query, (name, "request_header")))
-            return templates[0], headers, paths, outgoing
+                return templates[0], [], [], [], None
+            headers: list[str] = []
+            paths: list[str] = []
+            outgoing: list[str] = []
+            groups = {"header": headers, "json": paths, "request_header": outgoing}
+            body = None
+            rows = db.execute(
+                "SELECT kind, assignment FROM capture_rules WHERE request = ? ORDER BY rowid",
+                (name,),
+            )
+            for kind, value in cast(Iterable[tuple[str, str]], rows):
+                if kind in groups:
+                    groups[kind].append(value)
+                elif kind in ("post", "post_data", "post_json"):
+                    body = PostBody(None if kind == "post" else value, kind == "post_json")
+            return templates[0], headers, paths, outgoing, body
 
     def names(self) -> list[str]:
         """Return saved names in sorted order."""

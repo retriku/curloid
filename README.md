@@ -1,6 +1,6 @@
 # Curloid
 
-Curloid is a Python CLI for HTTP GET requests and [live WebSocket sessions](#live-websocket-sessions). Put variables in a URL once, then change their values at the command line. Curloid encodes path and query values so a slash in a user ID stays inside one path segment and an ampersand in a search term stays inside one query value.
+Curloid is a Python CLI for HTTP GET requests, [POST requests](#send-a-post-request) and [live WebSocket sessions](#live-websocket-sessions). Put variables in a URL once, then change their values at the command line. Curloid encodes path and query values so a slash in a user ID stays inside one path segment and an ampersand in a search term stays inside one query value.
 
 ## Quickstart
 
@@ -116,6 +116,32 @@ From the Curloid checkout, omit `--dry-run` to send the request. You should see 
 python3 -m curloid run 'http://127.0.0.1:8000/?q={term}' \
   --var 'term=tea & cake' --timeout 5
 ```
+
+## Send a POST request
+
+Use `--json` for JSON, `--data` (or `-d`) for UTF-8 text, or `-X POST` for an empty POST. A body selects POST automatically. Replace the example URL with your API endpoint before sending.
+
+```sh
+python3 -m curloid run 'https://api.example.com/users' --json '{"name":"Ada"}'
+python3 -m curloid run 'https://api.example.com/notes' -d 'Hello from Curloid'
+python3 -m curloid run 'https://api.example.com/refresh' -X POST
+```
+
+Save a POST with placeholders and reuse it across environments. This example assumes `baseUrl` is set in `dev` and your server returns a JSON object with an `id` field.
+
+```sh
+python3 -m curloid save createUser '{baseUrl}/users' \
+  --json '{"name":"{name}","active":true}' \
+  --capture-json 'userId=$.id'
+python3 -m curloid run --saved createUser --env dev --var 'name=Ada' --dry-run
+```
+
+The preview validates the body and prints only the URL. Remove `--dry-run` to send the request and capture `userId` in `dev`. Add `-H 'Authorization: Bearer {token}'` to use a captured token.
+
+- `--json` requires valid JSON and sets `Content-Type: application/json`. Place variables inside **string values**. Curloid escapes quotes and line breaks and keeps the result a string. Keys stay literal. Write numbers and booleans directly for native JSON types.
+- `--data` substitutes variables directly and defaults to `text/plain; charset=utf-8`. An explicit `-H 'Content-Type: ...'` overrides either default. Curloid does not form-encode text.
+- A body supplied to `run --saved` replaces the saved body for that run only. `--method GET` skips the saved body. Combining an explicit GET with a body flag is an error. Existing requests without a method or body use GET.
+- Saved body templates persist in plaintext. Keep secrets out of literal bodies and shell history. Curloid sends the request once and does not follow redirects.
 
 ## Save and reuse a request
 

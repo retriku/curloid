@@ -75,3 +75,13 @@ class JsonCaptureTest(unittest.TestCase):
                      "$[0:2]", "$[name]", "$.a?", '$["key"', r'$["bad\q"]', "$.a x"):
             with self.subTest(path=path), self.assertRaises(ValidationError):
                 validate_captures([], ["x=" + path])
+
+    def test_quoted_keys_require_valid_unicode(self):
+        for spec in (r'id=$["\ud800"]', r"id=$['\udfff']"):
+            with self.subTest(spec=spec), self.assertRaises(ValidationError):
+                validate_captures([], [spec])
+
+        pair = r'id=$["\ud83d\ude00"]'
+        validate_captures([], [pair])
+        response = Response(200, '{"😀":42}'.encode("utf-8"))
+        self.assertEqual(extract(response, [], [pair]), {"id": "42"})

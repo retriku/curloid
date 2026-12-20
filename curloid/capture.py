@@ -34,7 +34,10 @@ def _quoted_key(token: str) -> str:
             "\\'": "'", '"': '\\"',
         }.get(m[0], m[0]), token[1:-1])
         token = '"' + inner + '"'
-    return cast(str, json.loads(token))
+    key = cast(str, json.loads(token))
+    # json.loads accepts unpaired surrogate escapes that cannot represent a UTF-8 key.
+    _ = key.encode("utf-8")
+    return key
 
 
 def _path(selector: str) -> list[str | int]:

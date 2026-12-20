@@ -50,6 +50,20 @@ class StoreTest(unittest.TestCase):
             self.assertEqual(db.execute("SELECT * FROM capture_rules").fetchall(), [])
         self.assertEqual(self.store.load("old"), TEMPLATE)
 
+    def test_header_templates_survive_reopen_and_clear_with_request(self):
+        self.store.save("old", TEMPLATE)
+        self.assertEqual(self.store.load_request("old"), (TEMPLATE, [], [], []))
+        specs = ["Authorization: Bearer {token}", "Accept: application/json"]
+        self.store.save("user", TEMPLATE, headers=["tag=ETag"], request_headers=specs)
+        self.assertEqual(Store(self.path).load_request("user"), (TEMPLATE, ["tag=ETag"], [], specs))
+        self.assertEqual(self.store.load_with_rules("user"), (TEMPLATE, ["tag=ETag"], []))
+        self.store.save("user", TEMPLATE, replace=True)
+        self.assertEqual(self.store.load_request("user"), (TEMPLATE, [], [], []))
+        self.store.save("user", TEMPLATE, replace=True, request_headers=specs)
+        self.store.delete("user")
+        with closing(sqlite3.connect(self.path)) as db:
+            self.assertEqual(db.execute("SELECT * FROM capture_rules").fetchall(), [])
+
     def test_batch_rollback_on_second_write(self):
         self.store.set_var("first", "old")
         with closing(sqlite3.connect(self.path)) as db:

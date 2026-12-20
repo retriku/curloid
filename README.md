@@ -230,6 +230,33 @@ python3 -m curloid run '{baseUrl}/users' --env dev --capture-json 'firstId=$.use
 - After a 2xx response, Curloid creates or updates all targets together in the selected environment, or globally when you omit `--env`. Missing headers or paths, invalid JSON, nulls, objects and arrays cause the capture to fail without changing any target. Dry runs, redirects and HTTP errors leave values unchanged.
 - Captures are stored in plaintext. Avoid capturing secrets. The response body still goes to stdout, and previews can expose captured values in URLs.
 
+## Send a captured token in a request header
+
+If `token` is already set in `dev`, use it directly in an outgoing header.
+
+```sh
+python3 -m curloid run '{baseUrl}/users' --env dev -H 'Authorization: Bearer {token}'
+```
+
+For a reusable workflow, suppose your development API returns an `access_token` field from a GET to `/session`. Adjust the endpoint and JSONPath to match your API. These commands assume you have already set `baseUrl` in `dev`.
+
+```sh
+python3 -m curloid save session '{baseUrl}/session' --capture-json 'token=$.access_token'
+python3 -m curloid save privateUsers '{baseUrl}/users' \
+  --header 'Authorization: Bearer {token}' \
+  --header 'Accept: application/json'
+
+python3 -m curloid run --saved session --env dev > /dev/null
+python3 -m curloid run --saved privateUsers --env dev
+```
+
+If the server returns the raw token in a response header, use `--capture-header token=X-Access-Token` in place of `--capture-json`. Run the session request again to refresh the token. Check its exit status before continuing because a failed capture leaves the previous value in place.
+
+- `--header` and `-H` accept a literal header name and a value with zero or more placeholders. Values are substituted once without URL encoding. A one-run `--var` takes precedence over environment and global values.
+- A header on `run --saved` overrides the same saved name for that run, ignoring case. Duplicate names within a single command are rejected. Saving with `--replace` replaces all header templates and capture rules along with the URL.
+- Header values must be Latin-1 text without control characters. Curloid manages `Host`, `Content-Length` and `Transfer-Encoding`. A dry run validates headers and prints only the resolved URL.
+- Captures and literal saved headers are stored in plaintext. Keep tokens out of URLs and command arguments, use environment-specific values and verify the destination before sending. Use HTTPS for real tokens. Redirecting the session response to `/dev/null` keeps the response body out of the terminal.
+
 ## Output and exit codes
 
 Curloid writes the response body to stdout and the HTTP status to stderr, so you can redirect the body to a file. HTTPS certificates are verified. Redirects are returned without following them. The default socket timeout is 10 seconds per blocking operation.

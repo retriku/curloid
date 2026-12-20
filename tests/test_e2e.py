@@ -15,6 +15,7 @@ from unittest.mock import patch
 
 class RecordingHandler(BaseHTTPRequestHandler):
     def do_GET(self):
+        self.server.received.append(self.headers)
         self.server.targets.append(self.path)
         self.server.hosts.append(self.headers["Host"])
         self.send_response(404 if self.path == "/missing" else 200)
@@ -39,6 +40,7 @@ class WorkflowTest(unittest.TestCase):
             server = self.enterContext(HTTPServer(("127.0.0.1", 0), RecordingHandler))
         self.base = f"http://127.0.0.1:{server.server_port}"
         self.port = server.server_port
+        self.received = server.received = []
         self.hosts = server.hosts = []
         self.targets = server.targets = []
         thread = threading.Thread(target=server.serve_forever, args=(0.05,), daemon=True)
@@ -55,6 +57,43 @@ class WorkflowTest(unittest.TestCase):
         )
         self.assertEqual(result.returncode, status, result.stderr)
         return result
+
+    def test_saved_headers_use_current_captures_without_url_encoding(self):
+        self.cli("env", "create", "dev")
+        self.cli("save", "profile", self.base + "/profile",
+                 "-H", "Authorization: Bearer {token}", "--header", "Accept: application/json",
+                 "--capture-header", "server=Server")
+        run = ("run", "--saved", "profile", "--env", "dev")
+        self.cli(*run, status=2)
+        self.assertEqual(self.targets, [])
+        self.cli("run", self.base + "/capture", "--env", "dev",
+                 "--capture-header", "token=X-Request-ID")
+        preview = self.cli(*run, "--dry-run")
+        self.assertEqual(preview.stdout.decode().strip(), self.base + "/profile")
+        self.assertEqual(preview.stderr, b"")
+        self.cli(*run)
+        self.assertEqual(self.received[-1]["Authorization"], "Bearer a/b")
+        self.assertEqual(self.received[-1]["Accept"], "application/json")
+        self.assertIn(b"server", self.cli("var", "list", "--env", "dev").stdout)
+        self.cli("run", self.base + "/capture", "--env", "dev",
+                 "--capture-json", "token=$.users[0].id")
+        self.cli(*run, "-H", "authorization: once")
+        self.assertEqual(self.received[-1].get_all("Authorization"), ["once"])
+        self.cli(*run)
+        self.assertEqual(self.received[-1]["Authorization"], "Bearer 42")
+        self.cli("run", "--saved", "profile", status=2)
+        self.assertEqual(self.targets, ["/capture", "/profile", "/capture", "/profile", "/profile"])
+
+    def test_url_and_header_share_a_variable(self):
+        self.cli("run", self.base + "/{part}", "-H", "X-Part: {part}", "--var", "part=a/b")
+        self.assertEqual(self.received[0]["X-Part"], "a/b")
+        self.assertEqual(self.targets, ["/a%2Fb"])
+
+    def test_bad_header_value_never_sends_or_prints(self):
+        result = self.cli("run", self.base, "-H", "Authorization: Bearer {token}",
+                          "--var", "token=private-value\r\nX-Fake: yes", status=2)
+        self.assertNotIn(b"private-value", result.stderr + result.stdout)
+        self.assertEqual(self.targets, [])
 
     def test_capture_then_reuse_in_environment(self):
         self.cli("env", "create", "dev")

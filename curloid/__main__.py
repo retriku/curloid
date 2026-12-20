@@ -7,6 +7,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 from .capture import CaptureError, extract, validate_captures
+from .headers import header_keys, parse_headers, resolve_headers
 from .http_client import get, validate_timeout
 from .models import StorageError, TransportError, ValidationError
 from .store import Store
@@ -22,6 +23,7 @@ class Arguments(argparse.Namespace):
     db: Path | None = None
     env: str | None = None
     var: list[str] = field(default_factory=list)
+    header: list[str] = field(default_factory=list)
     capture_header: list[str] = field(default_factory=list)
     capture_json: list[str] = field(default_factory=list)
     assignment: str = ""
@@ -46,21 +48,31 @@ def _run(args: Arguments, store: Store) -> None:
         values[name] = value
 
     template = args.url
+    outgoing = parse_headers(args.header)
     headers, paths = args.capture_header, args.capture_json
     if args.saved is not None:
-        template, saved_headers, saved_paths = store.load_with_rules(args.saved)
+        template, saved_headers, saved_paths, specs = store.load_request(args.saved)
+        # Discard overridden templates before looking up their variables.
+        overridden = {name.lower() for name in outgoing}
+        for name, value in parse_headers(specs).items():
+            if name.lower() not in overridden:
+                outgoing[name] = value
         headers = saved_headers + headers
         paths = saved_paths + paths
     validate_captures(headers, paths)
-    missing = placeholders(template) - values.keys()
+    url_keys = placeholders(template)
+    header_only = header_keys(outgoing) - url_keys
+    missing = (url_keys | header_only) - values.keys()
     if args.env is not None or missing:
         defaults = store.defaults(args.env)
         values.update({key: defaults[key] for key in missing if key in defaults})
-    url = resolve(template, values)
+    # Keep URL validation for unknown overrides, excluding only header-specific keys.
+    url = resolve(template, {key: value for key, value in values.items() if key not in header_only})
+    resolved_headers = resolve_headers(outgoing, values)
     if args.dry_run:
         print(url)
         return
-    response = get(url, timeout=args.timeout)
+    response = get(url, timeout=args.timeout, headers=resolved_headers)
     print(f"HTTP {response.status}", file=sys.stderr)
     _ = sys.stdout.buffer.write(response.body_bytes)
     if 200 <= response.status < 300 and (headers or paths):
@@ -91,6 +103,10 @@ def main() -> None:
     _ = save.add_argument("url", metavar="URL")
     _ = save.add_argument("--replace", action="store_true", help="Overwrite an existing name")
     for command in (run, save):
+        _ = command.add_argument(
+            "-H", "--header", action="append", default=[], metavar="NAME: VALUE",
+            help="Send a request header, e.g. 'Authorization: Bearer {token}' (repeatable)",
+        )
         _ = command.add_argument(
             "--capture-header", action="append", default=[], metavar="KEY=HEADER",
             help="Store the first matching response header after a 2xx response (repeatable)",
@@ -124,9 +140,11 @@ def main() -> None:
     try:
         if args.command == "save":
             validate(args.url)
+            _ = parse_headers(args.header)
             validate_captures(args.capture_header, args.capture_json)
             store.save(args.name, args.url, replace=args.replace,
-                       headers=args.capture_header, paths=args.capture_json)
+                       headers=args.capture_header, paths=args.capture_json,
+                       request_headers=args.header)
         elif args.command == "list":
             for name in store.names():
                 print(name)

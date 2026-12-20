@@ -246,8 +246,8 @@ python3 -m curloid save privateUsers '{baseUrl}/users' \
   --header 'Authorization: Bearer {token}' \
   --header 'Accept: application/json'
 
-python3 -m curloid run --saved session --env dev > /dev/null
-python3 -m curloid run --saved privateUsers --env dev
+python3 -m curloid run --saved session --env dev > /dev/null &&
+  python3 -m curloid run --saved privateUsers --env dev
 ```
 
 If the server returns the raw token in a response header, use `--capture-header token=X-Access-Token` in place of `--capture-json`. Run the session request again to refresh the token. Check its exit status before continuing because a failed capture leaves the previous value in place.

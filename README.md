@@ -131,11 +131,43 @@ The host changes from `example.org` to `localhost`, then `api.example.org`, then
 
 Use an ASCII DNS name, `localhost`, an IPv4 address or a bracketed IPv6 address for the whole host. A subdomain variable such as `{region}` in `https://{region}.example.org/` takes a single DNS label such as `us-east`. Labels may contain letters, digits and interior hyphens. Variable names are case-sensitive, so `Host` and `host` are distinct.
 
-Keep the scheme and any port in the template. Host values cannot include a scheme, credentials, port, path, query or fragment. An empty host is invalid even when it overrides a valid default.
+Host values cannot include a scheme, credentials, port, path, query or fragment. An empty host is invalid even when it overrides a valid default.
+
+## Switch scheme, host and port together
+
+Save one base URL and choose all three parts with `--env`. These commands use a separate database and preview both environments offline.
+
+```sh
+(
+  export CURLOID_DB="$(mktemp -d)/requests.sqlite3"
+  python3 -m curloid save base '{scheme}://{host}:{port}'
+  python3 -m curloid env create dev
+  python3 -m curloid var set scheme=http --env dev
+  python3 -m curloid var set host=localhost --env dev
+  python3 -m curloid var set port=8080 --env dev
+  python3 -m curloid env create prod
+  python3 -m curloid var set scheme=https --env prod
+  python3 -m curloid var set host=api.example.com --env prod
+  python3 -m curloid var set port= --env prod
+  python3 -m curloid run --saved base --env dev --dry-run
+  python3 -m curloid run --saved base --env prod --dry-run
+)
+```
+
+The two previews print the following URLs.
+
+```text
+http://localhost:8080
+https://api.example.com
+```
+
+An explicit `port=` removes the colon and port, even when a global port exists. HTTP then uses port 80 and HTTPS uses port 443. A missing port variable with no fallback is an error.
+
+You can also vary just the scheme in `{scheme}://example.org` or just the port in `http://[::1]:{port}/`. Each placeholder must occupy its entire component. Use `http` or `https` for the scheme and ASCII decimal digits from 1 to 65535 for a nonempty port. Remove `--dry-run` to send a request after replacing example hosts with your endpoints.
 
 ## URL variables
 
-- Use an absolute HTTP or HTTPS URL. Place `{name}` in the host, a path or a query value. Keep the scheme, port and query keys fixed.
+- Use an absolute HTTP or HTTPS URL. Use placeholders for the scheme, host, port, path or query values. Keep query keys and fragments fixed.
 - Start names with an ASCII letter or underscore. Subsequent characters may also include digits and hyphens.
 - Supply each override once with `--var 'name=value'`, even for repeated placeholders. Duplicate or unexpected overrides produce errors. Unrelated stored values are ignored.
 - Pass raw values. Existing percent escapes in the template stay intact. Quote the template so your shell preserves braces and ampersands.

@@ -164,3 +164,30 @@ class WorkflowTest(unittest.TestCase):
         self.cli("var", "set", "host=localhost/path")
         self.cli(*run, "--dry-run", status=2)
         self.assertEqual(self.targets, [])
+
+    def test_environment_scheme_host_and_port(self):
+        self.cli("save", "base", "{scheme}://{host}:{port}")
+        for env, scheme, host, port in (
+            ("dev", "http", "localhost", "8080"),
+            ("prod", "https", "api.example.com", ""),
+        ):
+            self.cli("env", "create", env)
+            for pair in (f"scheme={scheme}", f"host={host}", f"port={port}"):
+                self.cli("var", "set", pair, "--env", env)
+        run = ("run", "--saved", "base")
+        self.cli("var", "set", "port=3000")
+        dev = self.cli(*run, "--env", "dev", "--dry-run")
+        prod = self.cli(*run, "--env", "prod", "--dry-run")
+        self.assertEqual(dev.stdout, b"http://localhost:8080\n")
+        self.assertEqual(prod.stdout, b"https://api.example.com\n")
+        override = self.cli(*run, "--env", "dev", "--var", "port=", "--dry-run")
+        self.assertEqual(override.stdout, b"http://localhost\n")
+        for value in ("scheme=ftp", "port=0", "port=65536", "port=80/path"):
+            self.cli(*run, "--env", "dev", "--var", value, status=2)
+        self.cli("var", "unset", "port")
+        self.cli(*run, "--var", "host=localhost", "--var", "scheme=http", status=2)
+        self.assertEqual(self.targets, [])
+        self.cli(*run, "--env", "dev", "--var", f"port={self.port}")
+        self.assertEqual(self.hosts, [f"localhost:{self.port}"])
+        self.assertEqual(self.targets, ["/"])
+        self.assertEqual(self.cli(*run, "--env", "dev", "--dry-run").stdout, dev.stdout)

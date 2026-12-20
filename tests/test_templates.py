@@ -41,10 +41,42 @@ class TemplateTest(unittest.TestCase):
         for url in (
             "/relative", "ftp://example.org", "https:///path", "https://x:65536",
             "https://user:pass@x", "https://@x", "https://[broken", "https://x/%zz",
-            "https://x y", "https://x/\nt", "{scheme}://x", "https://x:{port}/",
+            "https://x y", "https://x/\nt", "http{scheme}://x", "https://x:8{port}/",
             "https://x/{id", "https://x/id}", "https://x/{}", "https://x/{{id}}",
             "https://x?{key}=ok", "https://x?q=1&{flag}", "https://x/#{fragment}",
         ):
+            with self.subTest(url=url), self.assertRaises(ValidationError):
+                validate(url)
+
+    def test_scheme_and_port_placeholders(self):
+        template = "{scheme}://{host}:{port}"
+        validate(template)
+        self.assertEqual(resolve(template, {"scheme": "http", "host": "localhost", "port": "8080"}),
+                         "http://localhost:8080")
+        self.assertEqual(resolve(template, {"scheme": "https", "host": "api.example.com", "port": ""}),
+                         "https://api.example.com")
+        with self.assertRaisesRegex(ValidationError, "Missing variables: port"):
+            resolve(template, {"scheme": "https", "host": "api.example.com"})
+        self.assertEqual(resolve("{Scheme}://[::1]:8000", {"Scheme": "HTTP"}), "HTTP://[::1]:8000")
+        for port in ("", "1", "65535"):
+            expected = ":" + port if port else ""
+            self.assertEqual(resolve("https://[::1]:{Port}/", {"Port": port}),
+                             f"https://[::1]{expected}/")
+
+    def test_mixed_components_are_case_sensitive(self):
+        template = "{Scheme}://{Host}:{Port}/{scheme}?addr={Host}&p={Port}&term={q}"
+        values = {"Scheme": "https", "Host": "[::1]", "Port": "", "scheme": "a/b", "q": "a&b"}
+        self.assertEqual(resolve(template, values),
+                         "https://[::1]/a%2Fb?addr=%5B%3A%3A1%5D&p=&term=a%26b")
+
+    def test_invalid_schemes_and_ports(self):
+        for scheme in ("", "ftp", "file", "http:", "http://x", "https ", "http+s"):
+            with self.subTest(scheme=scheme), self.assertRaises(ValidationError):
+                resolve("{s}://x/", {"s": scheme})
+        for port in ("0", "65536", "+1", "-1", "８", " 80", "8/0", "9" * 5000, "80#"):
+            with self.subTest(port=port[:12]), self.assertRaises(ValidationError):
+                resolve("http://x:{p}", {"p": port})
+        for url in ("http://x:0", "http://x:", "http://x:８", "http://[::1]:0"):
             with self.subTest(url=url), self.assertRaises(ValidationError):
                 validate(url)
 
@@ -83,7 +115,7 @@ class TemplateTest(unittest.TestCase):
                 resolve("https://{region}.example.org", {"region": label})
 
     def test_invalid_host_templates(self):
-        for url in ("http://{host}:{port}", "http://{user}@x", "http://{host}..com",
+        for url in ("http://{host}:{port}0", "http://{user}@x", "http://{host}..com",
                     "https://{host}:-1", "https://{bad name}", "https://{host}.bad-"):
             with self.subTest(url=url), self.assertRaises(ValidationError):
                 validate(url)

@@ -12,6 +12,24 @@ class TemplateTest(unittest.TestCase):
             with self.subTest(url=url):
                 self.assertEqual(resolve(url, {}), url)
 
+    def test_literal_hosts_preserve_spelling_and_ports(self):
+        for host in ("[::1]", "[2001:db8::1]:8080", "127.0.0.1:8000", "Bücher.example.",
+                     "xn--bcher-kva.example:443", "example.org.:8443", "localhost"):
+            with self.subTest(host=host):
+                self.assertEqual(resolve(f"https://{host}/{{id}}", {"id": "42"}),
+                                 f"https://{host}/42")
+        self.assertEqual(resolve("https://{region}.bücher.example.:8443", {"region": "eu"}),
+                         "https://eu.bücher.example.:8443")
+
+    def test_malformed_literal_hosts_are_rejected(self):
+        for host in ("bad..name", "-bad.example", "bad-.example:80", ".example",
+                     "example..", "bad_name", "a" * 64 + ".com", "999.0.0.1"):
+            with self.subTest(host=host):
+                with self.assertRaises(ValidationError):
+                    validate(f"https://{host}/")
+                with self.assertRaises(ValidationError):
+                    resolve(f"https://{host}/users/{{id}}", {"id": "42"})
+
     def test_repeated_values_unicode_and_existing_escapes(self):
         self.assertEqual(
             resolve("https://example.org/a%20b/{x}/{x}?q={x}&n=%2B", {"x": "雪+%/"}),
@@ -23,10 +41,50 @@ class TemplateTest(unittest.TestCase):
         for url in (
             "/relative", "ftp://example.org", "https:///path", "https://x:65536",
             "https://user:pass@x", "https://@x", "https://[broken", "https://x/%zz",
-            "https://x y", "https://x/\nt", "{scheme}://x", "https://{host}/",
+            "https://x y", "https://x/\nt", "{scheme}://x", "https://x:{port}/",
             "https://x/{id", "https://x/id}", "https://x/{}", "https://x/{{id}}",
             "https://x?{key}=ok", "https://x?q=1&{flag}", "https://x/#{fragment}",
         ):
+            with self.subTest(url=url), self.assertRaises(ValidationError):
+                validate(url)
+
+    def test_host_types_and_fixed_ports(self):
+        for host in ("api.example.org", "localhost", "127.0.0.1", "[::1]", "[2001:db8::1]"):
+            with self.subTest(host=host):
+                self.assertEqual(resolve("HTTP://{Host}:8080/?", {"Host": host}),
+                                 f"HTTP://{host}:8080/?")
+
+    def test_host_names_are_case_sensitive(self):
+        self.assertEqual(
+            resolve("https://{Region}.example.com:8443/{region}?q={Region}",
+                    {"Region": "us-east", "region": "a/b"}),
+            "https://us-east.example.com:8443/a%2Fb?q=us-east",
+        )
+        with self.assertRaisesRegex(ValidationError, "Missing variables: Host"):
+            resolve("https://{Host}/", {"host": "example.org"})
+
+    def test_same_value_in_host_path_and_query(self):
+        self.assertEqual(
+            resolve("https://{ip}/{ip}?q={ip}", {"ip": "[::1]"}),
+            "https://[::1]/%5B%3A%3A1%5D?q=%5B%3A%3A1%5D",
+        )
+
+    def test_invalid_host_values(self):
+        for host in (
+            "", " ", "https://example.org", "user@x", "x:80", "x/y", "x?q", "x#f",
+            r"x\y", "x%2Fy", "bad\nname", ".x", "x..y", "x.", "-x", "x-", "a_b",
+            "a" * 64, ".".join(["x" * 63] * 4), "256.0.0.1", "127.1", "::1",
+            "[::1]:80", "[bad]", "[::1%25zone]", "[127.0.0.1]", "{other}",
+        ):
+            with self.subTest(host=host), self.assertRaises(ValidationError):
+                resolve("http://{host}:8080/", {"host": host})
+        for label in ("", "a.b", "[::1]", "name:80"):
+            with self.subTest(label=label), self.assertRaises(ValidationError):
+                resolve("https://{region}.example.org", {"region": label})
+
+    def test_invalid_host_templates(self):
+        for url in ("http://{host}:{port}", "http://{user}@x", "http://{host}..com",
+                    "https://{host}:-1", "https://{bad name}", "https://{host}.bad-"):
             with self.subTest(url=url), self.assertRaises(ValidationError):
                 validate(url)
 

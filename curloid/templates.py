@@ -63,27 +63,48 @@ def _resolve_host(host: str, values: Mapping[str, str]) -> str:
     return resolved
 
 
-def validate(template: str) -> None:
-    """Raise ValidationError for an invalid HTTP(S) URL template."""
+def _validate_scheme(scheme: str) -> None:
+    if not scheme.isascii() or scheme.lower() not in ("http", "https"):
+        raise ValidationError("Expected HTTP or HTTPS as the URL scheme")
+
+
+def _validate_port(port: str) -> None:
+    try:
+        if port.isascii() and port.isdecimal() and 1 <= int(port) <= 65535:
+            return
+    except ValueError:
+        # Python limits conversion of very long decimal strings.
+        pass
+    raise ValidationError("Expected a decimal port from 1 to 65535")
+
+
+def _parse(template: str) -> tuple[str, str, str, str]:
+    """Return original scheme, host, port and suffix, preserving placeholder case."""
     if re.search(r"[\s\x00-\x1f\x7f\\]", template):
         raise ValidationError("URL contains whitespace, control characters or backslashes")
     if re.search(r"%(?![0-9A-Fa-f]{2})", template):
         raise ValidationError("Invalid percent escape in URL")
+    scheme, separator, rest = template.partition("://")
+    if not separator:
+        raise ValidationError("Expected an absolute HTTP or HTTPS URL with a host")
+    if not _PLACEHOLDER.fullmatch(scheme):
+        _validate_scheme(scheme)
     try:
-        parts = urlsplit(template)
-        # urllib checks port syntax and range only when the property is read.
-        port = parts.port
+        # urlsplit requires a literal scheme. Avoid its numeric-only port accessor.
+        parts = urlsplit("http://" + rest)
     except ValueError:
         raise ValidationError("Invalid URL host or port") from None
-    if parts.scheme not in ("http", "https") or not parts.hostname:
+    if not parts.hostname:
         raise ValidationError("Expected an absolute HTTP or HTTPS URL with a host")
     if parts.username is not None:
         raise ValidationError("Embedded credentials are not allowed")
-    if parts.netloc.endswith(":"):
-        raise ValidationError("Missing port number")
 
-    # netloc preserves variable case, whereas hostname lowercases it.
-    host = parts.netloc.rsplit(":", 1)[0] if port is not None else parts.netloc
+    host = parts.netloc
+    port = ""
+    if ":" in host and not host.endswith("]"):
+        host, port = host.rsplit(":", 1)
+        if not _PLACEHOLDER.fullmatch(port):
+            _validate_port(port)
     _validate_literal_host(_PLACEHOLDER.sub("x", host))
 
     forbidden = [parts.fragment]
@@ -91,9 +112,15 @@ def validate(template: str) -> None:
         key, _, _ = field.partition("=")
         forbidden.append(key)
     if any("{" in part or "}" in part for part in forbidden):
-        raise ValidationError("Placeholders are allowed only in hosts, paths and query values")
+        raise ValidationError("Placeholders are not allowed in query keys or fragments")
     if re.search(r"[{}]", _PLACEHOLDER.sub("", template)):
         raise ValidationError("Invalid braces or placeholder name in URL")
+    return scheme, host, port, rest[len(parts.netloc):]
+
+
+def validate(template: str) -> None:
+    """Check all URL components without requiring variable values."""
+    _ = _parse(template)
 
 
 def placeholders(template: str) -> set[str]:
@@ -104,7 +131,8 @@ def placeholders(template: str) -> set[str]:
 
 def resolve(template: str, values: Mapping[str, str]) -> str:
     """Validate the template and substitute encoded path and query values."""
-    required = placeholders(template)
+    scheme, host, port, suffix = _parse(template)
+    required = set(_PLACEHOLDER.findall(template))
     missing = required - values.keys()
     unexpected = values.keys() - required
     errors: list[str] = []
@@ -115,12 +143,16 @@ def resolve(template: str, values: Mapping[str, str]) -> str:
     if errors:
         raise ValidationError("; ".join(errors))
 
-    # Preserve the original scheme, port spelling, percent escapes and separators.
-    authority = urlsplit(template).netloc
-    prefix, _, rest = template.partition("://")
-    suffix = rest[len(authority):]
-    if "{" in authority:
-        host, colon, port = authority.partition(":")
-        authority = _resolve_host(host, values) + colon + port
+    if match := _PLACEHOLDER.fullmatch(scheme):
+        scheme = values[match[1]]
+        _validate_scheme(scheme)
+    if "{" in host:
+        host = _resolve_host(host, values)
+    if match := _PLACEHOLDER.fullmatch(port):
+        port = values[match[1]]
+        if port:
+            _validate_port(port)
+
+    authority = host + (":" + port if port else "")
     encoded = _PLACEHOLDER.sub(lambda m: quote(values[m[1]], safe=""), suffix)
-    return prefix + "://" + authority + encoded
+    return scheme + "://" + authority + encoded

@@ -191,3 +191,19 @@ class WorkflowTest(unittest.TestCase):
         self.assertEqual(self.hosts, [f"localhost:{self.port}"])
         self.assertEqual(self.targets, ["/"])
         self.assertEqual(self.cli(*run, "--env", "dev", "--dry-run").stdout, dev.stdout)
+
+    def test_saved_and_direct_base_urls(self):
+        self.cli("save", "users", "{baseUrl}/users")
+        self.cli("var", "set", "baseUrl=" + self.base + "/global")
+        for env, url in (("dev", "http://localhost:8080"), ("prod", "https://api.example.com")):
+            self.cli("env", "create", env)
+            self.cli("var", "set", "baseUrl=" + url, "--env", env)
+            preview = self.cli("run", "--saved", "users", "--env", env, "--dry-run")
+            self.assertEqual(preview.stdout.decode(), url + "/users\n")
+        for bad in ("", self.base + "/?q=x", self.base + "/{id}", self.base + "#"):
+            self.cli("run", "--saved", "users", "--env", "dev", "--var", "baseUrl=" + bad, status=2)
+        self.cli("run", "{missing}/users", status=2)
+        self.assertEqual(self.targets, [])
+        self.cli("run", "--saved", "users", "--env", "dev", "--var", "baseUrl=" + self.base + "/v1/")
+        self.cli("run", "{baseUrl}/users/{id}?q={term}", "--var", "id=a/b", "--var", "term=a&b")
+        self.assertEqual(self.targets, ["/v1/users", "/global/users/a%2Fb?q=a%26b"])

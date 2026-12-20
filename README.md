@@ -106,6 +106,38 @@ Use `env list` to see environments. Use `var list` for global names or `var list
 
 Avoid storing secrets. The database is plaintext and your shell history may retain arguments to both `var set` and `--var`.
 
+## Switch base URLs by environment
+
+Use a single leading variable when the scheme, host, port or path prefix changes together. Save one template and preview it in both environments using an isolated database.
+
+```sh
+(
+  export CURLOID_DB="$(mktemp -d)/requests.sqlite3"
+  python3 -m curloid env create dev
+  python3 -m curloid env create prod
+  python3 -m curloid var set baseUrl=http://localhost:8080 --env dev
+  python3 -m curloid var set baseUrl=https://api.example.com --env prod
+  python3 -m curloid save users '{baseUrl}/users'
+  python3 -m curloid run --saved users --env dev --dry-run
+  python3 -m curloid run --saved users --env prod --dry-run
+)
+```
+
+The two previews print the following URLs.
+
+```text
+http://localhost:8080/users
+https://api.example.com/users
+```
+
+Any valid variable name works. For example, the following direct preview prints `https://example.org/v1/users/a%2Fb`. Curloid keeps the path prefix and joins the paths with one slash.
+
+```sh
+python3 -m curloid run '{root}/users/{id}' --var root=https://example.org/v1/ --var 'id=a/b' --dry-run
+```
+
+Use the base alone (`{root}`) or follow it with a path or query (`{root}?q={term}`). Set the base to an absolute HTTP or HTTPS URL with an optional port and path prefix. Leave credentials, queries, fragments and nested placeholders out of the base value. The usual precedence applies to the base and to every other variable.
+
 ## Switch hosts with one saved request
 
 Put `{Host}` in the URL and store a host for each environment. These previews use a disposable database and send no traffic.

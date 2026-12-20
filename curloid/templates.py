@@ -2,6 +2,7 @@
 
 import re
 from collections.abc import Mapping
+from ipaddress import IPv4Address, IPv6Address
 from urllib.parse import quote, urlsplit
 
 from .models import ValidationError
@@ -13,6 +14,40 @@ _PLACEHOLDER = re.compile(r"\{(" + _NAME + r")\}")
 def validate_key(key: str) -> None:
     if not re.fullmatch(_NAME, key):
         raise ValidationError("Invalid variable name")
+
+
+_LABEL = re.compile(r"[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?")
+
+
+def _validate_host(host: str) -> None:
+    """Check the host before inserting it, without parsing it as a new authority."""
+    try:
+        if host.startswith("[") and host.endswith("]") and "%" not in host:
+            _ = IPv6Address(host[1:-1])
+            return
+        if re.fullmatch(r"[0-9.]+", host):
+            _ = IPv4Address(host)
+            return
+    except ValueError:
+        raise ValidationError("Invalid IP address in host") from None
+    if len(host) > 253 or not all(_LABEL.fullmatch(label) for label in host.split(".")):
+        raise ValidationError("Invalid hostname")
+
+
+def _resolve_host(host: str, values: Mapping[str, str]) -> str:
+    whole = _PLACEHOLDER.fullmatch(host)
+    if whole:
+        resolved = values[whole[1]]
+    else:
+        def label(match: re.Match[str]) -> str:
+            value = values[match[1]]
+            if not _LABEL.fullmatch(value):
+                raise ValidationError("Expected a single DNS label for a subdomain")
+            return value
+
+        resolved = _PLACEHOLDER.sub(label, host)
+    _validate_host(resolved)
+    return resolved
 
 
 def validate(template: str) -> None:
@@ -34,12 +69,17 @@ def validate(template: str) -> None:
     if parts.netloc.endswith(":"):
         raise ValidationError("Missing port number")
 
-    forbidden = [parts.netloc, parts.fragment]
+    # netloc preserves variable case, whereas hostname lowercases it.
+    if "{" in parts.netloc:
+        host = parts.netloc.partition(":")[0]
+        _validate_host(_PLACEHOLDER.sub("x", host))
+
+    forbidden = [parts.fragment]
     for field in parts.query.split("&"):
         key, _, _ = field.partition("=")
         forbidden.append(key)
     if any("{" in part or "}" in part for part in forbidden):
-        raise ValidationError("Placeholders are allowed only in paths and query values")
+        raise ValidationError("Placeholders are allowed only in hosts, paths and query values")
     if re.search(r"[{}]", _PLACEHOLDER.sub("", template)):
         raise ValidationError("Invalid braces or placeholder name in URL")
 
@@ -63,5 +103,12 @@ def resolve(template: str, values: Mapping[str, str]) -> str:
     if errors:
         raise ValidationError("; ".join(errors))
 
-    # Substitute in the original text so escapes and query separators stay intact.
-    return _PLACEHOLDER.sub(lambda m: quote(values[m[1]], safe=""), template)
+    # Preserve the original scheme, port spelling, percent escapes and separators.
+    authority = urlsplit(template).netloc
+    prefix, _, rest = template.partition("://")
+    suffix = rest[len(authority):]
+    if "{" in authority:
+        host, colon, port = authority.partition(":")
+        authority = _resolve_host(host, values) + colon + port
+    encoded = _PLACEHOLDER.sub(lambda m: quote(values[m[1]], safe=""), suffix)
+    return prefix + "://" + authority + encoded

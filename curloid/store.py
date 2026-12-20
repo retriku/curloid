@@ -16,6 +16,11 @@ def _check_name(name: str) -> None:
         raise StorageError("Request name must fit on one line")
 
 
+def _check_message(name: str) -> None:
+    if not name or not name.isprintable() or name.strip() != name:
+        raise StorageError("Use a printable message name without surrounding spaces")
+
+
 def _column(rows: Iterable[tuple[str]]) -> list[str]:
     return [value for (value,) in rows]
 
@@ -107,6 +112,43 @@ class Store:
 
             if _has_rules_table(db):
                 _ = db.execute("DELETE FROM capture_rules WHERE request = ?", (name,))
+
+    @contextmanager
+    def _messages(self) -> Generator[sqlite3.Connection, None, None]:
+        with self._connect() as db:
+            _ = db.execute(
+                "CREATE TABLE IF NOT EXISTS messages (name TEXT PRIMARY KEY NOT NULL, body TEXT NOT NULL)"
+            )
+            yield db
+
+    def save_message(self, name: str, body: str, replace: bool = False) -> None:
+        _check_message(name)
+        conflict = "DO UPDATE SET body = excluded.body" if replace else "DO NOTHING"
+        with self._messages() as db:
+            cursor = db.execute(
+                "INSERT INTO messages (name, body) VALUES (?, ?) ON CONFLICT(name) " + conflict,
+                (name, body),
+            )
+            if not cursor.rowcount:
+                raise StorageError(f"Message {name!r} already exists. Use --replace to overwrite it.")
+
+    def message_names(self) -> list[str]:
+        with self._messages() as db:
+            return _column(db.execute("SELECT name FROM messages ORDER BY name"))
+
+    def load_message(self, name: str) -> str:
+        _check_message(name)
+        with self._messages() as db:
+            rows = _column(db.execute("SELECT body FROM messages WHERE name = ?", (name,)))
+            if not rows:
+                raise StorageError(f"Unknown message {name!r}")
+            return rows[0]
+
+    def delete_message(self, name: str) -> None:
+        _check_message(name)
+        with self._messages() as db:
+            if not db.execute("DELETE FROM messages WHERE name = ?", (name,)).rowcount:
+                raise StorageError(f"Unknown message {name!r}")
 
     @contextmanager
     def _scopes(self) -> Generator[sqlite3.Connection, None, None]:

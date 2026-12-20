@@ -1,10 +1,10 @@
 # Curloid
 
-Curloid is a Python CLI for previewing and sending HTTP GET requests. Put variables in a URL once, then change their values at the command line. Curloid encodes path and query values so a slash in a user ID stays inside one path segment and an ampersand in a search term stays inside one query value.
+Curloid is a Python CLI for HTTP GET requests and [live WebSocket sessions](#live-websocket-sessions). Put variables in a URL once, then change their values at the command line. Curloid encodes path and query values so a slash in a user ID stays inside one path segment and an ampersand in a search term stays inside one query value.
 
 ## Quickstart
 
-Use Python 3.11 or newer. Curloid uses only the standard library. Run these commands in a POSIX shell.
+Use Python 3.11 or newer. HTTP commands and saved messages use only the standard library. Live WebSocket sessions require one optional package. Run these commands in a POSIX shell.
 
 ```sh
 git clone https://github.com/retriku/curloid.git
@@ -34,6 +34,73 @@ To try a saved request, use a temporary database in a subshell. Your regular sav
 ```
 
 The preview prints `https://api.example.com/users/42?lang=en`. Your shell may retain command arguments in its history, including values supplied with `--var`.
+
+## Live WebSocket sessions
+
+From the repository root, install the WebSocket client in a virtual environment. Activate the environment again when opening a new terminal.
+
+```sh
+python3 -m venv .venv
+. .venv/bin/activate
+python3 -m pip install -r requirements-ws.txt
+```
+
+Save messages once. Text and JSON are sent literally, including braces. Messages have their own names, separate from saved HTTP requests.
+
+```sh
+python3 -m curloid message save subscribe '{"action":"subscribe","channel":"updates"}'
+python3 -m curloid message save unsubscribe '{"action":"unsubscribe","channel":"updates"}'
+python3 -m curloid message list
+```
+
+Open your server's URL. For a local demo, start the echo server below in another terminal first.
+
+```sh
+python3 -m curloid ws ws://127.0.0.1:8765
+```
+
+Type these lines one at a time in the open session. Each send uses the same connection. Incoming messages appear even while Curloid waits for your next command.
+
+```text
+/list
+/send subscribe
+hello
+/send unsubscribe
+/quit
+```
+
+Use `/help` for commands. Plain lines send one text message each. Incoming text goes to stdout and incoming binary messages appear as `base64:` followed by their encoded data. Status and command feedback go to stderr. Keep stdin open to continue receiving. EOF, Ctrl+C and `/quit` close the session.
+
+To edit a message, repeat `message save` with `--replace`. Remove it with `python3 -m curloid message delete subscribe`. Curloid reads the latest saved text on each `/send`. Messages persist in plaintext, so avoid storing credentials in them.
+
+### Local echo server
+
+In the repository root with the virtual environment active, run this example and leave it open. It sends a welcome message and echoes each payload. Stop it with Ctrl+C.
+
+```sh
+python3 - <<'PYTHON'
+from websockets.sync.server import serve
+
+def echo(connection):
+    connection.send("Welcome")
+    for message in connection:
+        connection.send(message)
+
+with serve(echo, "127.0.0.1", 8765) as server:
+    server.serve_forever()
+PYTHON
+```
+
+### Authenticated WebSocket connections
+
+For an existing `dev` environment with a captured `token`, set a WebSocket base URL and use the token in a handshake header. Replace the example host with a trusted endpoint. Use `wss://` for real credentials.
+
+```sh
+python3 -m curloid var set wsBase=wss://example.org --env dev
+python3 -m curloid ws '{wsBase}/events' --env dev -H 'Authorization: Bearer {token}' --dry-run
+```
+
+Remove `--dry-run` to connect. URL and header variables use the same precedence as HTTP requests. The preview shows only the URL. Opening and closing the connection use a 10-second timeout by default, configurable with `--timeout`. The open session can stay idle. Connections are direct, verify TLS for `wss://` and reject redirects. Curloid manages `Connection`, `Upgrade` and `Sec-WebSocket-*` headers.
 
 ## Send a GET request
 
@@ -269,4 +336,4 @@ Curloid writes the response body to stdout and the HTTP status to stderr, so you
 
 ## Development
 
-Run `python3 -m unittest discover -v` from the repository root. Tests use local servers and require loopback access. See [CONTRIBUTING.md](CONTRIBUTING.md) for module interfaces.
+Run `python3 -m unittest discover -v` from the repository root. Tests use local servers and require loopback access. Install `requirements-ws.txt` to include live WebSocket tests. See [CONTRIBUTING.md](CONTRIBUTING.md) for module interfaces.

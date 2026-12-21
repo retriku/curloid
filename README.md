@@ -1,6 +1,6 @@
 # Curloid
 
-Curloid is a Python CLI for HTTP GET requests, [POST requests](#send-a-post-request) and [live WebSocket sessions](#live-websocket-sessions). Put variables in a URL once, then change their values at the command line. Curloid encodes path and query values so a slash in a user ID stays inside one path segment and an ampersand in a search term stays inside one query value.
+Curloid is a Python tool with a [local browser interface](#browser-interface) and a CLI for HTTP GET requests, [POST requests](#send-a-post-request) and [live WebSocket sessions](#live-websocket-sessions). Put variables in a URL once, then change their values at the command line. Curloid encodes path and query values so a slash in a user ID stays inside one path segment and an ampersand in a search term stays inside one query value.
 
 ## Quickstart
 
@@ -11,6 +11,26 @@ git clone https://github.com/retriku/curloid.git
 cd curloid
 python3 -m curloid run --help
 ```
+
+## Browser interface
+
+From the checkout, run
+
+```sh
+python3 -m curloid gui
+```
+
+Curloid opens your browser and prints a private loopback URL. Keep the terminal running. Use `gui --no-browser` to open the printed link yourself, or `gui --port 8765` to choose a port. Keep the full URL private because it grants access to the running session. Press **Ctrl+C** in the terminal to stop the server. Closing the tab alone leaves the server running.
+
+1. Choose **Manage variables**. Set a global `baseUrl` or create an environment and set it there. Try `https://example.com` for a preview.
+2. Enter `{baseUrl}/users` and click the eye to preview the resolved URL. **Variables** supplies temporary overrides. **Headers** accepts values such as `Bearer {token}` for `Authorization`.
+3. Choose **GET** or **POST**. For POST, choose JSON, text or no body under **Body**. **Capture** stores a response header or JSONPath such as `$.token` in the active scope on success.
+4. Click **Send** (Ctrl/Cmd+Enter) to contact the server. Inspect the status, time, size, body, raw text and response headers. **Save** (Ctrl/Cmd+S) adds an HTTP template to the searchable sidebar. The CLI and GUI share saved data. Reload the page after CLI changes.
+5. For [WebSockets](#live-websocket-sessions), install the optional package in the Python environment running the GUI. Select **WS**, enter a WebSocket URL and click **Connect**. Use **+** beside **Messages** to save text or JSON. Select a message or type one, click **Send**, and watch incoming messages until you disconnect. Binary frames appear as base64.
+
+Both interfaces honor `CURLOID_DB` and `--db` (for example, `python3 -m curloid --db demo.sqlite3 gui`). Stored values and templates are plain text. The GUI hides stored variable values in lists, but previews and responses can expose secrets. Browser submissions are limited to 8 MiB including the JSON envelope. The GUI displays responses as UTF-8 text with replacement for invalid bytes.
+
+## CLI examples
 
 Preview the URL locally. The `--dry-run` flag prevents any network request.
 

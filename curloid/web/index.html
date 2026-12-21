@@ -1,0 +1,102 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Curloid · Request workspace</title>
+<link rel="stylesheet" href="/app.css">
+<script defer src="/app.js"></script>
+</head>
+<body>
+<svg class="symbols" aria-hidden="true" xmlns="http://www.w3.org/2000/svg"><defs>
+<symbol id="plus" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></symbol>
+<symbol id="search" viewBox="0 0 24 24"><circle cx="10" cy="10" r="7"/><path d="m15 15 6 6"/></symbol>
+<symbol id="save" viewBox="0 0 24 24"><path d="M4 3h12l5 5v13H3V3zM8 3v6h8V3M7 21v-8h10v8"/></symbol>
+<symbol id="globe" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><ellipse cx="12" cy="12" rx="4" ry="9"/><path d="M3 12h18"/></symbol>
+<symbol id="sliders" viewBox="0 0 24 24"><path d="M3 7h3m4 0h11M3 17h11m4 0h3"/><circle cx="8" cy="7" r="2"/><circle cx="16" cy="17" r="2"/></symbol>
+<symbol id="trash" viewBox="0 0 24 24"><path d="M3 6h18M9 6V3h6v3m-10 0 1 15h12l1-15M10 10v7m4-7v7"/></symbol>
+<symbol id="plane" viewBox="0 0 24 24"><path d="M21 3 3 10l8 3 3 8 7-18Zm0 0L11 13"/></symbol>
+<symbol id="eye" viewBox="0 0 24 24"><path d="M2 12Q12-3 22 12 12 27 2 12Z"/><circle cx="12" cy="12" r="3"/></symbol>
+<symbol id="copy" viewBox="0 0 24 24"><rect x="8" y="8" width="13" height="13" rx="2"/><path d="M15 5V3H3v12h2"/></symbol>
+<symbol id="bubble" viewBox="0 0 24 24"><path d="M3 5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2v11a2 2 0 0 1-2 2H9l-6 4zM8 9h8m-8 4h5"/></symbol>
+<symbol id="folder" viewBox="0 0 24 24"><path d="M2 6a2 2 0 0 1 2-2h6l2 3h8a2 2 0 0 1 2 2v11H2zM2 10h20"/></symbol>
+<symbol id="close" viewBox="0 0 24 24"><path d="m6 6 12 12M6 18 18 6"/></symbol>
+<symbol id="menu" viewBox="0 0 24 24"><path d="M3 6h18M3 12h18M3 18h18"/></symbol>
+<symbol id="back" viewBox="0 0 24 24"><path d="M20 5v7a3 3 0 0 1-3 3H4m5 5-5-5 5-5"/></symbol>
+</defs></svg>
+<header>
+<button id="menuBtn" class="icon" aria-label="Toggle sidebar" data-icon="menu"></button>
+<div class="brand"><svg viewBox="0 0 36 36" aria-hidden="true"><rect width="36" height="36" rx="10" fill="#4355ed"/><path d="M24 10a10 10 0 1 0 0 16M14 18h14m-5-5 5 5-5 5" fill="none" stroke="white" stroke-width="2.8" stroke-linecap="round" stroke-linejoin="round"/></svg>Curloid</div>
+<span class="local"><i></i>Local workspace</span>
+<div class="spacer"></div>
+<label class="envbox" data-icon="globe"><select id="env" aria-label="Environment"><option value="">Global</option></select></label>
+<button id="manage" data-icon="sliders">Manage<span class="wide"> variables</span></button>
+</header>
+<div id="layout">
+<aside>
+<button id="new" data-icon="plus" class="primary">New request</button>
+<label class="search" data-icon="search"><input id="filter" type="search" aria-label="Search library" placeholder="Search library"></label>
+<div class="section" data-icon="folder">Saved requests <span id="requestCount"></span></div>
+<div id="requests" class="library"></div>
+<div class="section" data-icon="bubble">Messages <button id="newMessage" class="icon" aria-label="New message" data-icon="plus"></button></div>
+<div id="messages" class="library"></div>
+</aside>
+<main>
+<div class="titlebar">
+<h1 id="title">Untitled request</h1>
+<span id="dirty" hidden>Edited</span>
+<div class="spacer"></div>
+<button id="remove" class="icon danger" aria-label="Delete request" data-icon="trash" hidden></button>
+<button id="saveBtn" data-icon="save">Save</button>
+</div>
+<div class="toolbar">
+<div class="address">
+<select id="method" aria-label="Method"><option>GET</option><option>POST</option><option>WS</option></select>
+<input type="text" id="url" aria-label="Request URL" placeholder="Enter a URL or {baseUrl}/users" spellcheck="false" autocomplete="off">
+<button class="icon" data-icon="eye" id="preview" title="Preview resolved URL without sending" aria-label="Preview URL"></button>
+</div>
+<button class="primary" id="send" data-icon="plane"><span>Send</span></button>
+</div>
+<div id="notice" role="status" hidden></div>
+<section class="panel editor">
+<nav id="tabs" aria-label="Request settings">
+<button data-page="headers">Headers</button>
+<button data-page="body" hidden>Body</button>
+<button data-page="vars">Variables</button>
+<button data-page="capture">Capture</button>
+<button data-page="settings">Settings</button>
+</nav>
+<div class="page" id="headers"></div>
+<div class="page" id="body" hidden>
+<label>Body type <select id="bodyType"><option value="none">None</option><option value="json">JSON</option><option value="text">Text</option></select></label>
+<textarea spellcheck="false" id="payload" aria-label="Request body" placeholder='{"name":"{name}"}' hidden></textarea>
+</div>
+<div class="page" id="vars" hidden></div>
+<div class="page" id="capture" hidden></div>
+<div class="page" id="settings" hidden><label>Timeout in seconds <input id="timeout" type="number" min="0.01" step="any" value="10"></label></div>
+</section>
+<section class="panel result">
+<div class="resultbar"><h2 data-icon="back">Response</h2><span id="status" role="status"></span><span class="spacer"></span><span id="stats"></span><button class="icon" id="copyBtn" aria-label="Copy response" data-icon="copy" hidden></button></div>
+<div id="empty">
+<svg width="142" height="80" viewBox="0 0 142 80" aria-hidden="true">
+<circle cx="73" cy="40" r="36" fill="#f1f3ff"/>
+<g stroke="#98a5fa" fill="none" stroke-linecap="round" stroke-width="1.5"><path d="M8 64c34 8 47-25 30-22-17 4 0 34 31 5" stroke-dasharray="3 4"/><path d="M31 17v8m-4-4h8m79 26v10m-5-5h10M123 18h4"/></g>
+<g stroke="#5364e9" stroke-width="2" stroke-linejoin="round"><path fill="white" d="M47 33 101 13 79 65l-8-22z"/><path fill="#c6ceff" d="m71 43 30-30-22 52z"/><path fill="#e1e6ff" d="m71 43-6 14 10-5z"/></g></svg>
+<h3>Ready to send</h3><p>Enter a URL and send your first request.</p>
+</div>
+<nav id="responseTabs" aria-label="Response view" hidden><button data-view="pretty">Body</button><button data-view="raw">Raw</button><button data-view="responseHeaders">Headers</button></nav>
+<pre id="output" tabindex="0" hidden></pre>
+<div id="stream" role="log" hidden></div>
+<div class="composer" hidden>
+<select id="savedMessage" aria-label="Saved message"></select>
+<textarea rows="2" id="draft" aria-label="Message" placeholder="Type a message or choose one"></textarea><button class="primary" id="transmit" data-icon="plane">Send</button>
+</div>
+</section>
+</main>
+</div>
+<dialog id="modal" aria-labelledby="modalTitle">
+<div class="titlebar"><h2 id="modalTitle"></h2><div class="spacer"></div><button id="closeBtn" class="icon" aria-label="Close dialog" data-icon="close"></button></div>
+<div id="modalBody"></div>
+<div id="modalError" role="alert"></div>
+</dialog>
+</body></html>

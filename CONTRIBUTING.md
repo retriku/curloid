@@ -26,3 +26,7 @@ Issue #1 provides help and interface stubs. The CLI reports an error for unfinis
 - `capture.validate_captures(headers, paths)` checks rules before sending. `capture.extract(response, headers, paths)` returns a variable dictionary or raises `CaptureError`. The CLI calls `Store.set_vars(values, env)` once per successful capture group. `Store.load_with_rules(name)` returns the URL and both rule lists.
 - `Store.load_request(name)` also returns outgoing header templates. Parse them with `headers.parse_headers` and resolve them at run time with `headers.resolve_headers`.
 - These errors inherit from `CurloidError` in `curloid/models.py`. The CLI handles these failures and presents their messages on stderr.
+
+## Browser interface
+
+Run `python3 -m curloid --db "$(mktemp -d)/demo.db" gui` for an isolated workspace. The browser assets in `curloid/web` need no build step. Keep all remote response content as text and all variable resolution in Python. Use `curloid.requests` for shared CLI and GUI preparation. Run the suite with the optional WebSocket dependency installed to include the loopback session tests.

@@ -22,7 +22,13 @@ python3 -m curloid --project billing list
 python3 -m curloid --project billing gui
 ```
 
-Open another terminal and run `python3 -m curloid --project support gui` for a separate workspace. Check the header or browser tab to see which project is open. To switch projects, launch the GUI again with a different name. The selection lasts for that session.
+### Switch projects in the GUI
+
+Use **Project** in the header to open an existing project. Choose **＋ New project…**, enter a name and click **Create project** to open an empty database. Choose **Refresh projects** to discover projects created in another tab or from the CLI.
+
+Each tab remembers its selection across reloads. Opening the launch URL in a fresh tab starts with the project selected on the command line. Switching clears the editor, response, search and temporary values, and selects **Global** in the destination. Save edits first or cancel the discard prompt to keep working. Wait for running requests to finish and disconnect live WebSockets before switching.
+
+Sessions opened with a custom database file stay on that file. To use the dropdown, start with `python3 -m curloid --project curloid_project gui` or another project name.
 
 - The default project is `curloid_project`. It uses the existing `~/.curloid/requests.sqlite3`, so no migration is needed.
 - Other projects use `~/.curloid/projects/<name>.sqlite3`. Curloid creates the database on first access. Names are case-insensitive and stored in lowercase. Use 1–64 ASCII letters, digits, underscores or hyphens. The first character cannot be a hyphen.

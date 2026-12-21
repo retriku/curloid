@@ -29,8 +29,9 @@ _CSP = (
 
 # typing.override is unavailable on Python 3.11.
 class LocalServer(ThreadingHTTPServer):
-    def __init__(self, store: Store, port: int = 0):
+    def __init__(self, store: Store, port: int = 0, *, project: str | None = None):
         self.store: Store = store
+        self.project: str | None = project
         self.token: str = secrets.token_urlsafe(32)
         super().__init__(("127.0.0.1", port), Handler)
         self.host: str = f"127.0.0.1:{self.server_port}"
@@ -119,7 +120,7 @@ class Handler(BaseHTTPRequestHandler):
             data = cast(object, json.loads(raw.decode("utf-8")))
             if not isinstance(data, dict):
                 raise ValueError
-            result = dispatch(cast(Data, data), self.local.store)
+            result = dispatch(cast(Data, data), self.local.store, project=self.local.project)
         except CurloidError as error:
             return self._json(400, {"error": str(error)})
         except (ValueError, RecursionError, OverflowError):
@@ -129,11 +130,11 @@ class Handler(BaseHTTPRequestHandler):
         self._json(200, result)
 
 
-def launch(store: Store, port: int = 0, *, open_browser: bool = True) -> None:
+def launch(store: Store, port: int = 0, *, open_browser: bool = True, project: str | None = None) -> None:
     if not 0 <= port <= 65535:
         raise ValidationError("Expected a port from 0 to 65535")
     try:
-        server = LocalServer(store, port)
+        server = LocalServer(store, port, project=project)
     except OSError:
         raise TransportError("Unable to start the local GUI server") from None
     with server:

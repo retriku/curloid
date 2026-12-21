@@ -1,7 +1,6 @@
 """Command-line entry point for Curloid."""
 
 import argparse
-import os
 import sys
 from dataclasses import dataclass
 from pathlib import Path
@@ -9,6 +8,7 @@ from pathlib import Path
 from .capture import CaptureError, extract
 from .http_client import get, post
 from .models import StorageError, TransportError, ValidationError
+from .projects import select_project
 from .requests import Request, prepare, save_request
 from .store import Store
 
@@ -20,6 +20,7 @@ class Arguments(Request):
     command: str = ""
     action: str = ""
     db: Path | None = None
+    project: str | None = None
     text: str = ""
     assignment: str = ""
     key: str = ""
@@ -63,7 +64,12 @@ def main() -> None:
     parser = argparse.ArgumentParser(
         prog="curloid", allow_abbrev=False, description="Send HTTP requests and open live WebSocket sessions."
     )
-    _ = parser.add_argument(
+    storage = parser.add_mutually_exclusive_group()
+    _ = storage.add_argument(
+        "--project", metavar="NAME",
+        help="Use a named project (default curloid_project). Overrides CURLOID_DB.",
+    )
+    _ = storage.add_argument(
         "--db", type=Path,
         help="Override the saved request database file (or set CURLOID_DB)",
     )
@@ -141,13 +147,14 @@ def main() -> None:
             _ = command.add_argument("key", metavar="KEY")
 
     args = parser.parse_args(namespace=Arguments())
-    store = Store(args.db or os.getenv("CURLOID_DB") or Path.home() / ".curloid" / "requests.sqlite3")
     try:
+        project, database = select_project(args.project, args.db)
+        store = Store(database)
         if args.command == "save":
             save_request(args, store, args.name, args.replace)
         elif args.command == "gui":
             from .gui import launch
-            launch(store, args.port, open_browser=not args.no_browser)
+            launch(store, args.port, open_browser=not args.no_browser, project=project)
         elif args.command == "list":
             for name in store.names():
                 print(name)

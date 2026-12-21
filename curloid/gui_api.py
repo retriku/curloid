@@ -84,12 +84,12 @@ def _run(action: str, request: Request, store: Store) -> Data:
     return result
 
 
-def dispatch(data: Data, store: Store) -> Data:
+def dispatch(data: Data, store: Store, *, project: str | None = None) -> Data:
     action = _text(data, "action")
     if action == "state":
         names = store.names()
         return {
-            "requests": names, "environments": store.environments(),
+            "project": project, "requests": names, "environments": store.environments(),
             "messages": store.message_names(),
             "methods": {n: "GET" if store.load_http(n)[4] is None else "POST" for n in names},
         }

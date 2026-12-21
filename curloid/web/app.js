@@ -107,6 +107,10 @@ function renderLibrary() {
 
 async function refresh(env = $("env").value) {
   library = await api("state");
+  const label = library.project ? "Project · " + library.project : "Custom database";
+  $("project").textContent = label;
+  $("project").title = label;
+  document.title = (library.project || label) + " · Curloid";
   options($("env"), library.environments, "Global", env);
   options($("savedMessage"), library.messages, "Saved message", $("savedMessage").value);
   renderLibrary();

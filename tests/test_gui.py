@@ -47,7 +47,7 @@ class GuiTest(unittest.TestCase):
         directory = Path(self.enterContext(tempfile.TemporaryDirectory()))
         self.path = directory / "requests.sqlite3"
         self.store = Store(self.path)
-        self.server = LocalServer(self.store)
+        self.server = LocalServer(self.store, project="sandbox")
         self.start_server(self.server)
         self.headers = {
             "Content-Type": "application/json",
@@ -94,11 +94,22 @@ class GuiTest(unittest.TestCase):
             conn.request("POST", "/api", '{"action":"env_create","name":"dev"}', headers)
             with conn.getresponse() as response:
                 self.assertEqual(response.status, 200)
+        with closing(HTTPConnection(url.netloc, timeout=4)) as conn:
+            conn.request("POST", "/api", '{"action":"state"}', headers)
+            with conn.getresponse() as response:
+                self.assertIsNone(json.load(response)["project"])
         child.send_signal(signal.SIGINT)
         self.assertEqual(child.wait(timeout=4), 0)
         self.assertEqual(child.stderr.read(), b"")
         self.assertEqual(self.store.environments(), ["dev"])
         self.assertFalse((self.path.parent / "unused.db").exists())
+
+    def test_project_is_fixed_by_launcher(self):
+        self.api("env_create", name="dev", project="other")
+        state = self.api("state", project="other")
+        self.assertEqual(state["project"], "sandbox")
+        self.assertEqual(self.store.environments(), ["dev"])
+        self.assertNotIn(str(self.path), json.dumps(state))
 
     def test_only_bundled_assets_and_no_secret_in_page(self):
         self.assertEqual(self.server.server_address[0], "127.0.0.1")

@@ -12,6 +12,22 @@ cd curloid
 python3 -m curloid run --help
 ```
 
+## Projects
+
+Put `--project NAME` before the command to select a project for that invocation. Each project has its own SQLite database for saved requests, environments, global and environment variables, captured values and WebSocket messages. The CLI and GUI share data when they use the same project.
+
+```sh
+python3 -m curloid --project billing save users 'https://example.com/users'
+python3 -m curloid --project billing list
+python3 -m curloid --project billing gui
+```
+
+Open another terminal and run `python3 -m curloid --project support gui` for a separate workspace. Check the header or browser tab to see which project is open. To switch projects, launch the GUI again with a different name. The selection lasts for that session.
+
+- The default project is `curloid_project`. It uses the existing `~/.curloid/requests.sqlite3`, so no migration is needed.
+- Other projects use `~/.curloid/projects/<name>.sqlite3`. Curloid creates the database on first access. Names are case-insensitive and stored in lowercase. Use 1–64 ASCII letters, digits, underscores or hyphens. The first character cannot be a hyphen.
+- An explicit `--project` takes precedence over `CURLOID_DB`. Choose either `--db` or `--project` on the command line. With neither flag, `CURLOID_DB` still overrides the default database. The GUI labels file overrides **Custom database**.
+
 ## Browser interface
 
 From the checkout, run
@@ -181,7 +197,7 @@ Save the template once and supply new values each time. Saving validates the tem
 
 Names must be nonblank and fit on one line. The list is sorted by name. Reusing an existing name requires `--replace`.
 
-Curloid stores names and original templates in `~/.curloid/requests.sqlite3`. Literal values in templates and values saved with `var set` persist in plain text. Curloid stores explicitly captured values in plain text. It does not archive response bodies or one-run `--var` arguments. Set `CURLOID_DB` to a separate SQLite file for testing, or pass `--db PATH` before the command to override both the environment and default path.
+Curloid stores names and original templates in the [selected project database](#projects). Literal values in templates and values saved with `var set` persist in plain text. Curloid stores explicitly captured values in plain text. It does not archive response bodies or one-run `--var` arguments. Set `CURLOID_DB` to a separate SQLite file for testing, or pass `--db PATH` before the command to override both the environment and default path.
 
 ## Use global and environment defaults
 

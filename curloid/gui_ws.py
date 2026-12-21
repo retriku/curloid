@@ -6,6 +6,7 @@ import secrets
 import threading
 import time
 from dataclasses import dataclass, field
+from pathlib import Path
 from typing import Protocol
 
 from .models import TransportError, ValidationError
@@ -21,6 +22,7 @@ class _Socket(Protocol):
 @dataclass
 class _Session:
     socket: _Socket
+    database: Path
     touched: float = field(default_factory=time.monotonic)
     reading: threading.Lock = field(default_factory=threading.Lock)
 
@@ -47,7 +49,7 @@ class Sessions:
         for item in items:
             item.socket.close()
 
-    def open(self, url: str, headers: dict[str, str], timeout: float) -> dict[str, object]:
+    def open(self, url: str, headers: dict[str, str], timeout: float, database: Path) -> dict[str, object]:
         try:
             from websockets.sync.client import connect
             from websockets.exceptions import WebSocketException
@@ -62,17 +64,17 @@ class Sessions:
             raise TransportError("WebSocket connection failed") from None
         key = secrets.token_urlsafe(24)
         with self._lock:
-            self._active[key] = _Session(socket)
+            self._active[key] = _Session(socket, database)
             self._schedule()
         return {"session": key}
 
-    def dispatch(self, data: dict[str, object], _store: Store) -> dict[str, object]:
+    def dispatch(self, data: dict[str, object], store: Store) -> dict[str, object]:
         key, action = data.get("session"), data.get("action")
         if not isinstance(key, str):
             raise ValidationError("Missing WebSocket session")
         with self._lock:
             item = self._active.get(key)
-            if item is None:
+            if item is None or item.database != store.path:
                 return {"closed": True}
             item.touched = time.monotonic()
             if action == "ws_close":

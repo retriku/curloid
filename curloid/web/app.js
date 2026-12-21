@@ -4,6 +4,7 @@ const $ = id => document.getElementById(id);
 const one = selector => document.querySelector(selector);
 const token = location.hash.slice(1);
 let library = {requests: [], messages: [], environments: []};
+let pending = 0, switching = false;
 let current = "", session = "", busy = false;
 
 function el(tag, text = "", cls = "") {
@@ -65,7 +66,24 @@ function guard(fn) {
   };
 }
 
+// Every tab sends its own selection. Delay switching until earlier calls finish.
+function projectControls() {
+  $("project").title = session ? "Disconnect before switching projects" : library.project || "Custom database";
+  $("project").disabled = !library.project || busy || !!session || switching || pending > 0;
+}
+
 async function api(action, fields = {}) {
+  pending++;
+  projectControls();
+  try {
+    return await requestAPI(action, {workspace: library.project, ...fields});
+  } finally {
+    pending--;
+    projectControls();
+  }
+}
+
+async function requestAPI(action, fields) {
   if (!token) throw Error("Open the full URL printed by curloid gui.");
   const response = await fetch("/api", {
     method: "POST", headers: {"Content-Type": "application/json", "X-Curloid-Token": token},
@@ -105,16 +123,88 @@ function renderLibrary() {
   }
 }
 
-async function refresh(env = $("env").value) {
-  library = await api("state");
-  const label = library.project ? "Project · " + library.project : "Custom database";
-  $("project").textContent = label;
-  $("project").title = label;
-  document.title = (library.project || label) + " · Curloid";
+function projectOptions(names) {
+  const selector = $("project");
+  if (library.project) {
+    selector.replaceChildren(...names.map(name => new Option(name, name)),
+      new Option("＋ New project…", ":new"), new Option("Refresh projects", ":refresh"));
+    selector.value = library.project;
+  } else {
+    selector.replaceChildren(new Option("Custom database", ""));
+  }
+  projectControls();
+}
+
+function showLibrary(state, env) {
+  library = state;
+  projectOptions(library.projects);
+  document.title = (library.project || "Custom database") + " · Curloid";
   options($("env"), library.environments, "Global", env);
   options($("savedMessage"), library.messages, "Saved message", $("savedMessage").value);
   renderLibrary();
 }
+
+async function refresh(env = $("env").value) {
+  showLibrary(await api("state"), env);
+}
+
+function lockWorkspace(locked) {
+  switching = locked;
+  for (const node of document.querySelectorAll("header, #layout, #modal")) node.inert = locked;
+  projectControls();
+}
+
+async function switchProject(name, create = false) {
+  if (switching || pending || busy || session) return;
+  const unsaved = !$("dirty").hidden || pairs("vars").length || $("draft").value || $("timeout").value !== "10";
+  if (unsaved && !confirm("Discard unsaved edits and temporary values to switch projects?")) return;
+
+  lockWorkspace(true);
+  try {
+    // Keep the entire old workspace intact until the destination loads.
+    const state = create ? await api("project_create", {name}) : await api("state", {workspace: name});
+    closeDialog();
+    $("modalBody").replaceChildren();
+    $("filter").value = $("draft").value = $("savedMessage").value = "";
+    $("dirty").hidden = true;
+    showLibrary(state, "");
+    await edit();
+    history.replaceState({workspace: state.project}, "");
+    notice((create ? "Created and opened " : "Opened ") + state.project);
+  } finally {
+    lockWorkspace(false);
+  }
+}
+
+function newProject() {
+  const name = input("Project name");
+  const create = button("Create project", () => switchProject(name.value, true), "primary", "plus");
+  name.onkeydown = event => {
+    if (event.key === "Enter" && !event.isComposing) {
+      event.preventDefault();
+      create.click();
+    }
+  };
+  const actions = row(button("Cancel", closeDialog), create);
+  actions.className = "actions";
+  dialog("New project", labeled("Project name", name),
+    el("p", "Use 1–64 letters (A–Z), digits, underscores or hyphens. Start with a letter, digit or underscore. Names are saved in lowercase."), actions);
+  name.focus();
+}
+
+$("project").onchange = guard(async () => {
+  const choice = $("project").value;
+  $("project").value = library.project;
+  if (choice === ":new") return newProject();
+  if (choice === ":refresh") {
+    projectOptions((await api("projects")).projects);
+    notice("Project list refreshed");
+    return;
+  }
+  if (choice !== library.project) await switchProject(choice);
+});
+$("modal").oncancel = event => { if (switching) event.preventDefault(); };
+
 $("filter").oninput = renderLibrary;
 $("menuBtn").onclick = () => one("aside").classList.toggle("open");
 
@@ -315,6 +405,7 @@ function fields(saving = false) {
 }
 
 function controls() {
+  projectControls();
   const method = $("method").value, ws = method === "WS";
   $("method").className = method.toLowerCase();
   $("url").placeholder = ws ? "Enter a ws:// or wss:// URL" : "Enter a URL or {baseUrl}/users";
@@ -411,6 +502,7 @@ function resetResult() {
   $("empty").hidden = false;
   $("stats").textContent = "";
   for (const id of ["stream", "output", "responseTabs", "copyBtn"]) $(id).hidden = true;
+  for (const btn of $("responseTabs").children) btn.onclick = null;
   $("stream").replaceChildren();
   $("output").textContent = "";
 }
@@ -546,14 +638,25 @@ $("preview").onclick = guard(() => run(true));
 $("send").onclick = guard(() => run(false));
 $("env").onchange = () => notice();
 document.addEventListener("keydown", event => {
-  if (!(event.metaKey || event.ctrlKey) || $("modal").open) return;
+  if (switching || !(event.metaKey || event.ctrlKey) || $("modal").open) return;
   if (event.key === "Enter" || event.key.toLowerCase() === "s") {
     event.preventDefault();
     if (event.key === "Enter") $(session ? "transmit" : "send").click();
     else if (!$("saveBtn").hidden) $("saveBtn").click();
   }
 });
-guard(async () => {
+async function initialize() {
   await edit();
-  await refresh();
-})();
+  const previous = history.state?.workspace;
+  if (!previous) return refresh();
+  try {
+    showLibrary(await api("state", {workspace: previous}), "");
+  } catch (error) {
+    await refresh();
+    history.replaceState(null, "");
+    notice("Could not reopen the previous project. " + error.message, true);
+  }
+}
+
+lockWorkspace(true);
+guard(initialize)().finally(() => lockWorkspace(false));

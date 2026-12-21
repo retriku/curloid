@@ -1,0 +1,555 @@
+"use strict";
+
+const $ = id => document.getElementById(id);
+const one = selector => document.querySelector(selector);
+const token = location.hash.slice(1);
+let library = {requests: [], messages: [], environments: []};
+let current = "", session = "", busy = false;
+
+function el(tag, text = "", cls = "") {
+  const node = document.createElement(tag);
+  node.className = cls;
+  node.textContent = text;
+  return node;
+}
+
+function icon(name) {
+  const ns = "http://www.w3.org/2000/svg";
+  const svg = document.createElementNS(ns, "svg");
+  svg.setAttribute("class", "glyph");
+  svg.setAttribute("aria-hidden", "true");
+  const use = document.createElementNS(ns, "use");
+  use.setAttribute("href", "#" + name);
+  svg.append(use);
+  return svg;
+}
+document.querySelectorAll("[data-icon]").forEach(node => node.prepend(icon(node.dataset.icon)));
+
+function input(label, value = "", tag = "input") {
+  const field = el(tag);
+  field.placeholder = label;
+  field.setAttribute("aria-label", label);
+  field.autocomplete = "off";
+  field.spellcheck = false;
+  field.value = value;
+  return field;
+}
+
+function button(label, fn, cls = "", symbol = "") {
+  const btn = el("button", cls.includes("icon") ? "" : label, cls);
+  btn.type = "button";
+  if (symbol) btn.prepend(icon(symbol));
+  if (cls.includes("icon")) {
+    btn.title = label;
+    btn.setAttribute("aria-label", label);
+  }
+  btn.onclick = guard(fn);
+  return btn;
+}
+
+function notice(message = "", error = false) {
+  $("notice").hidden = !message;
+  $("notice").textContent = message;
+  $("notice").classList.toggle("error", error);
+}
+
+function guard(fn) {
+  return async () => {
+    $("modalError").textContent = "";
+    try {
+      await fn();
+    } catch (error) {
+      if ($("modal").open) $("modalError").textContent = error.message;
+      else notice(error.message, true);
+    }
+  };
+}
+
+async function api(action, fields = {}) {
+  if (!token) throw Error("Open the full URL printed by curloid gui.");
+  const response = await fetch("/api", {
+    method: "POST", headers: {"Content-Type": "application/json", "X-Curloid-Token": token},
+    body: JSON.stringify({action, ...fields}), keepalive: action === "ws_close"
+  }).catch(() => { throw Error("Cannot reach Curloid. Check that the local server is running."); });
+  const result = await response.json();
+  if (!response.ok) throw Error(result.error);
+  return result;
+}
+
+function options(select, names, placeholder, selected) {
+  select.replaceChildren(new Option(placeholder, ""), ...names.map(name => new Option(name, name)));
+  if (names.includes(selected)) select.value = selected;
+}
+
+function renderLibrary() {
+  const query = $("filter").value.toLowerCase();
+  $("requestCount").textContent = library.requests.length;
+  for (const group of ["requests", "messages"]) {
+    const http = group === "requests";
+    const list = $(group);
+    list.replaceChildren();
+    for (const name of library[group]) {
+      if (!name.toLowerCase().includes(query)) continue;
+      const btn = button("", () => http ? edit(name) : messageDialog(name));
+      btn.title = name;
+      if (http) {
+        const method = library.methods[name];
+        btn.append(el("b", method, method.toLowerCase()));
+        btn.classList.toggle("active", name === current);
+      } else btn.append(icon("bubble"));
+      btn.append(el("span", name));
+      list.append(btn);
+    }
+    if (!list.childElementCount) list.append(el("p", query ? "No matches" :
+      http ? "Save a request to reuse it here." : "Save WebSocket messages with +."));
+  }
+}
+
+async function refresh(env = $("env").value) {
+  library = await api("state");
+  options($("env"), library.environments, "Global", env);
+  options($("savedMessage"), library.messages, "Saved message", $("savedMessage").value);
+  renderLibrary();
+}
+$("filter").oninput = renderLibrary;
+$("menuBtn").onclick = () => one("aside").classList.toggle("open");
+
+function dialog(title, ...children) {
+  $("modalTitle").textContent = title;
+  $("modalBody").replaceChildren(...children);
+  $("modalError").textContent = "";
+  if (!$("modal").open) $("modal").showModal();
+}
+const closeDialog = () => $("modal").close();
+$("closeBtn").onclick = closeDialog;
+
+function row(...children) {
+  const line = el("div", "", "row");
+  line.append(...children);
+  return line;
+}
+
+function labeled(label, field) {
+  const node = el("label", label);
+  node.append(field);
+  return node;
+}
+
+async function manage() {
+  notice();
+  const env = $("env").value || null;
+  const {keys} = await api("vars", {env});
+  const scope = el("select");
+  scope.setAttribute("aria-label", "Variable scope");
+  options(scope, library.environments, "Global", env);
+  scope.onchange = guard(() => {
+    $("env").value = scope.value;
+    return manage();
+  });
+  const scopes = row(scope);
+  if (env) scopes.append(button("Delete environment", async () => {
+    if (!confirm("Delete " + env + " and all its variables?")) return;
+    await api("env_delete", {name: env});
+    await refresh("");
+    await manage();
+  }, "icon danger", "trash"));
+  const newEnv = input("Environment name");
+  const create = button("Create", async () => {
+    const name = newEnv.value.trim();
+    await api("env_create", {name});
+    await refresh(name);
+    await manage();
+  }, "", "plus");
+  const key = input("Variable name"), value = input("Value");
+  const set = button("Set", async () => {
+    const name = key.value.trim();
+    if (keys.includes(name) && !confirm("Replace the value of " + name + "?")) return;
+    await api("var_set", {env, key: name, value: value.value});
+    await manage();
+  }, "primary");
+  dialog("Manage variables", scopes, row(newEnv, create),
+    el("p", "Environment values override global values. Values are stored locally in plain text and hidden here."),
+    row(key, value, set));
+  for (const name of keys) {
+    $("modalBody").append(row(el("span", name, "key"), button("Edit", () => {
+      key.value = name;
+      value.value = "";
+      value.focus();
+    }), button("Remove " + name, async () => {
+      if (!confirm("Remove " + name + " from " + (env || "Global") + "?")) return;
+      await api("var_unset", {env, key: name});
+      await manage();
+    }, "icon danger", "trash")));
+  }
+}
+$("manage").onclick = guard(manage);
+
+async function messageDialog(original = "") {
+  const name = input("Message name", original);
+  const text = input("Message text", original ? (await api("message_load", {name: original})).text : "", "textarea");
+  text.rows = 5;
+  const actions = row();
+  actions.className = "actions";
+  if (original) actions.append(button("Delete", async () => {
+    if (!confirm("Delete message " + original + "?")) return;
+    await api("message_delete", {name: original});
+    closeDialog();
+    await refresh();
+  }, "danger"));
+  actions.append(button("Save message", async () => {
+    const target = name.value.trim();
+    const replace = library.messages.includes(target);
+    if (replace && !confirm("Replace message " + target + "?")) return;
+    await api("message_save", {name: target, text: text.value, replace});
+    closeDialog();
+    await refresh();
+  }, "primary"));
+  dialog(original ? "Edit message" : "New message", labeled("Name", name), labeled("Text", text), actions);
+  name.focus();
+}
+$("newMessage").onclick = guard(() => messageDialog());
+
+// The editor keeps run-time overrides separate from reusable templates.
+const panels = {
+  headers: ["Header", "Value", "header", ""],
+  vars: ["Variable", "Value", "variable", "Overrides for this run only. Use Manage variables to store defaults."],
+  capture: ["Save as", "Selector", "capture", "Save values from successful responses in the selected environment or globally."]
+};
+const tab = id => one('[data-page="' + id + '"]');
+function selectTab(id) {
+  for (const page of document.querySelectorAll(".page")) {
+    page.hidden = page.id !== id;
+    tab(page.id).classList.toggle("active", !page.hidden);
+    tab(page.id).setAttribute("aria-pressed", String(!page.hidden));
+  }
+}
+for (const btn of $("tabs").children) btn.onclick = () => selectTab(btn.dataset.page);
+
+function pairs(id) {
+  return Array.from($(id).querySelectorAll(".pair:not(.heading)")).filter(pair =>
+    Array.from(pair.querySelectorAll("input")).some(field => field.value));
+}
+
+function countRows(id) {
+  const count = pairs(id).length;
+  if (count) tab(id).dataset.count = count;
+  else delete tab(id).dataset.count;
+}
+
+function editor(id, entries = []) {
+  const [left, right, label, hint] = panels[id];
+  const rows = el("div", "", "rows");
+  const heading = el("div", "", "pair heading " + id);
+  if (id === "capture") heading.append(el("span", "Source"));
+  heading.append(el("span", left), el("span", right));
+  rows.append(heading);
+  function add(spec = "", source = "JSONPath") {
+    const pair = el("div", "", "pair " + id);
+    const pos = spec.indexOf(id === "headers" ? ":" : "=");
+    const key = input(left, spec.slice(0, pos));
+    const raw = spec.slice(pos + 1);
+    const value = input(right, id === "headers" ? raw.replace(/^ +/, "") : raw);
+    if (id === "capture") {
+      const kind = el("select");
+      kind.setAttribute("aria-label", "Capture source");
+      kind.append(new Option("JSONPath"), new Option("Header"));
+      kind.value = source;
+      kind.onchange = () => { value.placeholder = kind.value === "Header" ? "X-Request-ID" : "$.token"; };
+      kind.onchange();
+      pair.append(kind);
+    }
+    pair.append(key, value, button("Remove " + label, () => {
+      if (key.value || value.value) changed(id);
+      pair.remove();
+      if (rows.children.length === 1) add();
+      countRows(id);
+    }, "icon", "close"));
+    rows.append(pair);
+    return key;
+  }
+  $(id).replaceChildren();
+  if (hint) $(id).append(el("p", hint, "hint"));
+  $(id).append(rows, button("Add " + label, () => add().focus(), "add", "plus"));
+  if (!entries.length) add();
+  for (const [spec, source] of entries) add(spec, source);
+  countRows(id);
+}
+
+function changed(id) {
+  if (id !== "vars" && id !== "settings") $("dirty").hidden = false;
+  if (panels[id]) countRows(id);
+  notice();
+}
+one(".editor").oninput = event => changed(event.target.closest(".page").id);
+$("url").oninput = () => changed("url");
+$("bodyType").onchange = () => { $("payload").hidden = $("bodyType").value === "none"; };
+
+function fields(saving = false) {
+  const method = $("method").value;
+  const result = {url: $("url").value.trim(), method, headers: [], vars: [], captureHeaders: [], captureJson: [],
+    bodyType: method === "POST" ? $("bodyType").value : "none", body: $("payload").value};
+  if (!saving) {
+    result.env = $("env").value || null;
+    result.timeout = Number($("timeout").value);
+  }
+  for (const id of Object.keys(panels)) {
+    if ((saving && id === "vars") || (method === "WS" && id === "capture")) continue;
+    for (const pair of pairs(id)) {
+      const [key, value] = pair.querySelectorAll("input");
+      const name = key.value.trim();
+      const separator = id === "headers" ? ":" : "=";
+      if (!name || name.includes(separator)) {
+        selectTab(id);
+        key.focus();
+        throw Error("Enter a valid " + panels[id][2] + " name.");
+      }
+      const target = id === "capture" ? (pair.querySelector("select").value === "Header" ? "captureHeaders" : "captureJson") : id;
+      result[target].push(name + separator + value.value);
+    }
+  }
+  return result;
+}
+
+function controls() {
+  const method = $("method").value, ws = method === "WS";
+  $("method").className = method.toLowerCase();
+  $("url").placeholder = ws ? "Enter a ws:// or wss:// URL" : "Enter a URL or {baseUrl}/users";
+  $("saveBtn").hidden = ws;
+  $("remove").hidden = ws || !current;
+  tab("body").hidden = method !== "POST";
+  tab("capture").hidden = ws;
+  if (one("#tabs .active").hidden) selectTab("headers");
+  const label = session ? "Disconnect" : ws ? "Connect" : "Send";
+  $("send").replaceChildren(icon(session ? "close" : "plane"), el("span", busy ? "Working…" : label));
+  $("send").setAttribute("aria-label", label);
+  $("send").disabled = busy;
+  for (const id of ["url", "method", "env", "preview", "manage", "new", "saveBtn", "remove"]) {
+    $(id).disabled = busy || !!session;
+  }
+  one(".editor").inert = busy || !!session;
+  one(".composer").hidden = !session;
+}
+
+$("method").onchange = () => {
+  changed("method");
+  controls();
+  selectTab($("method").value === "POST" ? "body" : "headers");
+  resetResult();
+};
+
+function title(name) {
+  current = name;
+  $("title").textContent = name || "Untitled request";
+  $("dirty").hidden = true;
+  renderLibrary();
+  controls();
+}
+
+async function edit(name = "") {
+  if (session || busy) return notice("Finish the current request or disconnect first.");
+  if (!$("dirty").hidden && !confirm("Discard unsaved request changes?")) return;
+  const item = name ? await api("load", {name}) : {};
+  $("method").value = item.method || "GET";
+  $("url").value = item.url || "";
+  $("bodyType").value = item.bodyType || "none";
+  $("bodyType").onchange();
+  $("payload").value = item.body || "";
+  $("timeout").value = 10;
+  editor("headers", (item.headers || []).map(spec => [spec]));
+  editor("vars");
+  editor("capture", [
+    ...(item.captureHeaders || []).map(spec => [spec, "Header"]),
+    ...(item.captureJson || []).map(spec => [spec, "JSONPath"])
+  ]);
+  selectTab("headers");
+  title(name);
+  resetResult();
+  notice();
+  one("aside").classList.remove("open");
+  $("url").focus();
+}
+$("new").onclick = guard(() => edit());
+
+$("saveBtn").onclick = guard(() => {
+  const request = fields(true);
+  const name = input("Request name", current);
+  const save = button("Save request", async () => {
+    const target = name.value.trim();
+    const replace = library.requests.includes(target);
+    if (replace && !confirm("Replace saved request " + target + "?")) return;
+    await api("save", {...request, name: target, replace});
+    closeDialog();
+    await refresh();
+    title(target);
+    notice("Saved " + target);
+  }, "primary");
+  name.onkeydown = e => { if (e.key === "Enter") save.click(); };
+  dialog("Save request", labeled("Name", name),
+    el("p", "Saves the URL, headers, body and captures in plain text. Use placeholders for secrets. Environment, overrides and timeout stay out of the template."), save);
+  name.select();
+});
+
+$("remove").onclick = guard(async () => {
+  if (!confirm("Delete " + current + " and discard any edits?")) return;
+  await api("delete", {name: current});
+  $("dirty").hidden = true;
+  await edit();
+  await refresh();
+});
+
+function status(text, error = false) {
+  $("status").textContent = text;
+  $("status").classList.toggle("error", error);
+}
+
+function resetResult() {
+  status("");
+  $("empty").hidden = false;
+  $("stats").textContent = "";
+  for (const id of ["stream", "output", "responseTabs", "copyBtn"]) $(id).hidden = true;
+  $("stream").replaceChildren();
+  $("output").textContent = "";
+}
+
+function showResponse(result) {
+  status("HTTP " + result.status, result.status >= 400);
+  $("stats").textContent = result.elapsed_ms + " ms · " + result.size + " B";
+  if (result.capture_error) notice("Capture failed. " + result.capture_error, true);
+  $("responseTabs").hidden = $("output").hidden = $("copyBtn").hidden = false;
+  const views = {raw: result.body, pretty: result.body,
+    responseHeaders: result.headers.map(pair => pair.join(": ")).join("\n")};
+  try {
+    // Keep the original text if reformatting would round numbers or lose duplicate keys.
+    const formatted = JSON.stringify(JSON.parse(result.body), null, 2);
+    const compact = text => text.replace(/"(?:[^"\\]|\\.)*"|\s+/g, part => part[0] === '"' ? part : "");
+    if (compact(formatted) === compact(result.body)) views.pretty = formatted;
+  } catch { /* Plain text stays unchanged. */ }
+  for (const btn of $("responseTabs").children) {
+    btn.onclick = () => {
+      $("output").textContent = views[btn.dataset.view];
+      $("output").scrollTop = 0;
+      for (const other of $("responseTabs").children) {
+        other.classList.toggle("active", other === btn);
+        other.setAttribute("aria-pressed", String(other === btn));
+      }
+    };
+  }
+  $("responseTabs").firstElementChild.click();
+}
+
+$("copyBtn").onclick = guard(async () => {
+  await navigator.clipboard.writeText($("output").textContent);
+  notice("Copied response");
+});
+
+function logMessage(text, sent = false) {
+  const stream = $("stream");
+  const entry = el("div", "", sent ? "sent" : "");
+  entry.append(el("b", sent ? "Sent" : "Received"), text);
+  stream.append(entry);
+  if (stream.childElementCount > 300) stream.firstElementChild.remove();
+  stream.scrollTop = stream.scrollHeight;
+}
+
+function endSession(failed = false) {
+  session = "";
+  status(failed ? "Connection lost" : "Disconnected", failed);
+  controls();
+}
+
+async function receive(key) {
+  try {
+    while (session === key) {
+      const result = await api("ws_poll", {session: key});
+      if (session !== key) return;
+      for (const text of result.messages || []) logMessage(text);
+      if (result.closed) endSession(result.failed);
+    }
+  } catch (error) {
+    if (session !== key) return;
+    endSession(true);
+    notice(error.message, true);
+    await api("ws_close", {session: key}).catch(() => {});
+  }
+}
+
+$("savedMessage").onchange = guard(async () => {
+  const name = $("savedMessage").value;
+  const text = name ? (await api("message_load", {name})).text : "";
+  if ($("savedMessage").value === name) $("draft").value = text;
+});
+
+$("transmit").onclick = guard(async () => {
+  const text = $("draft").value, key = session;
+  if (!key) return;
+  $("transmit").disabled = true;
+  try {
+    const result = await api("ws_send", {session: key, text});
+    if (key !== session) return;
+    if (!result.sent) return endSession(true);
+    logMessage(text, true);
+    if ($("draft").value === text) {
+      $("draft").value = "";
+      $("savedMessage").value = "";
+    }
+  } finally {
+    $("transmit").disabled = false;
+  }
+});
+window.addEventListener("pagehide", () => {
+  if (session) api("ws_close", {session}).catch(() => {});
+});
+
+async function run(preview) {
+  if (busy) return;
+  notice();
+  busy = true;
+  controls();
+  try {
+    if (session) {
+      const key = session;
+      endSession();
+      await api("ws_close", {session: key});
+      return;
+    }
+    const request = fields();
+    if (preview) {
+      const result = await api("preview", request);
+      notice(result.url);
+      return;
+    }
+    resetResult();
+    $("empty").hidden = true;
+    if (request.method === "WS") {
+      status("Connecting…");
+      session = (await api("ws_open", request)).session;
+      $("stream").hidden = false;
+      status("Connected");
+      receive(session);
+    } else {
+      status("Sending…");
+      showResponse(await api("send", request));
+    }
+  } catch (error) {
+    if (!preview) status("Failed", true);
+    throw error;
+  } finally {
+    busy = false;
+    controls();
+  }
+}
+$("preview").onclick = guard(() => run(true));
+$("send").onclick = guard(() => run(false));
+$("env").onchange = () => notice();
+document.addEventListener("keydown", event => {
+  if (!(event.metaKey || event.ctrlKey) || $("modal").open) return;
+  if (event.key === "Enter" || event.key.toLowerCase() === "s") {
+    event.preventDefault();
+    if (event.key === "Enter") $(session ? "transmit" : "send").click();
+    else if (!$("saveBtn").hidden) $("saveBtn").click();
+  }
+});
+guard(async () => {
+  await edit();
+  await refresh();
+})();

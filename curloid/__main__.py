@@ -3,108 +3,38 @@
 import argparse
 import os
 import sys
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from pathlib import Path
 
-from .body import body_keys, resolve_body
-from .capture import CaptureError, extract, validate_captures
-from .headers import header_keys, parse_headers, resolve_headers
-from .http_client import get, post, validate_timeout
-from .models import PostBody, StorageError, TransportError, ValidationError
+from .capture import CaptureError, extract
+from .http_client import get, post
+from .models import StorageError, TransportError, ValidationError
+from .requests import Request, prepare, save_request
 from .store import Store
-from .templates import placeholders, resolve, validate
 
 
 @dataclass
-class Arguments(argparse.Namespace):
+class Arguments(Request):
     """Fields populated by the selected argparse command."""
 
     command: str = ""
     action: str = ""
     db: Path | None = None
-    env: str | None = None
-    var: list[str] = field(default_factory=list)
-    header: list[str] = field(default_factory=list)
-    capture_header: list[str] = field(default_factory=list)
-    capture_json: list[str] = field(default_factory=list)
-    method: str | None = None
-    data: str | None = None
-    json: str | None = None
     text: str = ""
     assignment: str = ""
     key: str = ""
     name: str = ""
-    url: str = ""
-    saved: str | None = None
-    timeout: float = 10
     dry_run: bool = False
     replace: bool = False
-
-
-def _select_body(args: Arguments, saved: PostBody | None = None) -> PostBody | None:
-    if args.method == "GET":
-        if args.data is not None or args.json is not None:
-            raise ValidationError("GET cannot include a request body")
-        return None
-    if args.json is not None:
-        return PostBody(args.json, is_json=True)
-    if args.data is not None:
-        return PostBody(args.data)
-    if saved is not None:
-        return saved
-    return PostBody() if args.method == "POST" else None
+    port: int = 0
+    no_browser: bool = False
 
 
 def _run(args: Arguments, store: Store) -> None:
-    validate_timeout(args.timeout)
-    values: dict[str, str] = {}
-    for assignment in args.var:
-        name, sep, value = assignment.partition("=")
-        if not name or not sep:
-            raise ValidationError("Expected --var NAME=VALUE")
-        if name in values:
-            raise ValidationError(f"Duplicate variable: {name}")
-        values[name] = value
-
-    template = args.url
-    outgoing = parse_headers(args.header)
-    headers, paths = args.capture_header, args.capture_json
-    saved_body = None
-    if args.saved is not None:
-        template, saved_headers, saved_paths, specs, saved_body = store.load_http(args.saved)
-        # Discard overridden templates before looking up their variables.
-        overridden = {name.lower() for name in outgoing}
-        for name, value in parse_headers(specs).items():
-            if name.lower() not in overridden:
-                outgoing[name] = value
-        headers = saved_headers + headers
-        paths = saved_paths + paths
-    validate_captures(headers, paths)
     websocket = args.command == "ws"
-    if websocket:
-        for name in outgoing:
-            if name.lower() in ("connection", "upgrade") or name.lower().startswith("sec-websocket-"):
-                raise ValidationError("WebSocket handshake headers are managed automatically")
-    url_keys = placeholders(template, websocket=websocket)
-    body = _select_body(args, saved_body)
-    other_keys = header_keys(outgoing)
-    if body is not None and body.template is not None:
-        other_keys.update(body_keys(body.template, is_json=body.is_json))
-    missing = (url_keys | other_keys) - values.keys()
-    if args.env is not None or missing:
-        defaults = store.defaults(args.env)
-        values.update({key: defaults[key] for key in missing if key in defaults})
-    # Preserve URL errors for overrides unused by any part of the request.
-    url_values = {k: v for k, v in values.items() if k in url_keys or k not in other_keys}
-    url = resolve(template, url_values, websocket=websocket)
-    resolved_headers = resolve_headers(outgoing, values)
-    payload = b""
-    if body is not None and body.template is not None:
-        payload = resolve_body(body.template, values, is_json=body.is_json)
-        if not any(name.lower() == "content-type" for name in resolved_headers):
-            resolved_headers["Content-Type"] = (
-                "application/json" if body.is_json else "text/plain; charset=utf-8"
-            )
+    request = prepare(args, store, websocket=websocket)
+    url, resolved_headers = request.url, request.headers
+    headers, paths = request.capture_headers, request.capture_paths
     if args.dry_run:
         print(url)
         return
@@ -117,10 +47,10 @@ def _run(args: Arguments, store: Store) -> None:
             ) from None
         run_session(url, resolved_headers, args.timeout, store)
         return
-    if body is None:
+    if request.payload is None:
         response = get(url, timeout=args.timeout, headers=resolved_headers)
     else:
-        response = post(url, payload, timeout=args.timeout, headers=resolved_headers)
+        response = post(url, request.payload, timeout=args.timeout, headers=resolved_headers)
     print(f"HTTP {response.status}", file=sys.stderr)
     _ = sys.stdout.buffer.write(response.body_bytes)
     if 200 <= response.status < 300 and (headers or paths):
@@ -138,6 +68,9 @@ def main() -> None:
         help="Override the saved request database file (or set CURLOID_DB)",
     )
     commands = parser.add_subparsers(dest="command", required=True)
+    gui = commands.add_parser("gui", allow_abbrev=False, help="Open the local browser interface")
+    _ = gui.add_argument("--no-browser", action="store_true", help="Print the local URL without opening it")
+    _ = gui.add_argument("--port", type=int, default=0, help="Local port (default: automatically selected)")
     run = commands.add_parser("run", allow_abbrev=False, help="Send or preview a GET or POST request")
     source = run.add_mutually_exclusive_group(required=True)
     _ = source.add_argument("url", metavar="URL", nargs="?")
@@ -211,15 +144,10 @@ def main() -> None:
     store = Store(args.db or os.getenv("CURLOID_DB") or Path.home() / ".curloid" / "requests.sqlite3")
     try:
         if args.command == "save":
-            validate(args.url)
-            _ = parse_headers(args.header)
-            validate_captures(args.capture_header, args.capture_json)
-            body = _select_body(args)
-            if body is not None and body.template is not None:
-                _ = body_keys(body.template, is_json=body.is_json)
-            store.save(args.name, args.url, replace=args.replace,
-                       headers=args.capture_header, paths=args.capture_json,
-                       request_headers=args.header, post_body=body)
+            save_request(args, store, args.name, args.replace)
+        elif args.command == "gui":
+            from .gui import launch
+            launch(store, args.port, open_browser=not args.no_browser)
         elif args.command == "list":
             for name in store.names():
                 print(name)

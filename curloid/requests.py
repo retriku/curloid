@@ -1,0 +1,113 @@
+"""Request preparation shared by the terminal and browser interfaces."""
+
+from dataclasses import dataclass, field
+
+from .body import body_keys, resolve_body
+from .capture import validate_captures
+from .headers import header_keys, parse_headers, resolve_headers
+from .http_client import validate_timeout
+from .models import PostBody, ValidationError
+from .store import Store
+from .templates import placeholders, resolve, validate
+
+
+@dataclass
+class Request:
+    url: str = ""
+    saved: str | None = None
+    env: str | None = None
+    var: list[str] = field(default_factory=list)
+    header: list[str] = field(default_factory=list)
+    capture_header: list[str] = field(default_factory=list)
+    capture_json: list[str] = field(default_factory=list)
+    method: str | None = None
+    data: str | None = None
+    json: str | None = None
+    timeout: float = 10
+
+
+@dataclass
+class Prepared:
+    url: str
+    headers: dict[str, str]
+    payload: bytes | None
+    capture_headers: list[str]
+    capture_paths: list[str]
+
+
+def _select_body(args: Request, saved: PostBody | None = None) -> PostBody | None:
+    if args.method == "GET":
+        if args.data is not None or args.json is not None:
+            raise ValidationError("GET cannot include a request body")
+        return None
+    if args.json is not None:
+        return PostBody(args.json, is_json=True)
+    if args.data is not None:
+        return PostBody(args.data)
+    if saved is not None:
+        return saved
+    return PostBody() if args.method == "POST" else None
+
+
+def save_request(args: Request, store: Store, name: str, replace: bool) -> None:
+    validate(args.url)
+    _ = parse_headers(args.header)
+    validate_captures(args.capture_header, args.capture_json)
+    body = _select_body(args)
+    if body is not None and body.template is not None:
+        _ = body_keys(body.template, is_json=body.is_json)
+    store.save(name, args.url, replace=replace,
+               headers=args.capture_header, paths=args.capture_json,
+               request_headers=args.header, post_body=body)
+
+
+def prepare(args: Request, store: Store, *, websocket: bool = False) -> Prepared:
+    validate_timeout(args.timeout)
+    values: dict[str, str] = {}
+    for assignment in args.var:
+        name, sep, value = assignment.partition("=")
+        if not name or not sep:
+            raise ValidationError("Expected --var NAME=VALUE")
+        if name in values:
+            raise ValidationError(f"Duplicate variable: {name}")
+        values[name] = value
+
+    template = args.url
+    outgoing = parse_headers(args.header)
+    headers, paths = args.capture_header, args.capture_json
+    saved_body = None
+    if args.saved is not None:
+        template, saved_headers, saved_paths, specs, saved_body = store.load_http(args.saved)
+        # Discard overridden templates before looking up their variables.
+        overridden = {name.lower() for name in outgoing}
+        for name, value in parse_headers(specs).items():
+            if name.lower() not in overridden:
+                outgoing[name] = value
+        headers = saved_headers + headers
+        paths = saved_paths + paths
+    validate_captures(headers, paths)
+    if websocket:
+        for name in outgoing:
+            if name.lower() in ("connection", "upgrade") or name.lower().startswith("sec-websocket-"):
+                raise ValidationError("WebSocket handshake headers are managed automatically")
+    url_keys = placeholders(template, websocket=websocket)
+    body = _select_body(args, saved_body)
+    other_keys = header_keys(outgoing)
+    if body is not None and body.template is not None:
+        other_keys.update(body_keys(body.template, is_json=body.is_json))
+    missing = (url_keys | other_keys) - values.keys()
+    if args.env is not None or missing:
+        defaults = store.defaults(args.env)
+        values.update({key: defaults[key] for key in missing if key in defaults})
+    # Preserve URL errors for overrides unused by any part of the request.
+    url_values = {k: v for k, v in values.items() if k in url_keys or k not in other_keys}
+    url = resolve(template, url_values, websocket=websocket)
+    resolved_headers = resolve_headers(outgoing, values)
+    payload = b""
+    if body is not None and body.template is not None:
+        payload = resolve_body(body.template, values, is_json=body.is_json)
+        if not any(name.lower() == "content-type" for name in resolved_headers):
+            resolved_headers["Content-Type"] = (
+                "application/json" if body.is_json else "text/plain; charset=utf-8"
+            )
+    return Prepared(url, resolved_headers, payload if body is not None else None, headers, paths)

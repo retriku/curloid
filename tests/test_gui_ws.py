@@ -66,6 +66,10 @@ class GuiWebSocketTest(unittest.TestCase):
         self.assertEqual(set(opened), {"session"})
         self.assertNotIn("test-secret", str(opened))
         self.assertEqual(handshakes, ["/room/a%2Fb"])
+        other = Store(self.store.path.with_name("another.sqlite3"))
+        for action in ("ws_poll", "ws_send", "ws_close"):
+            denied = dispatch({"action": action, "text": "wrong database", **opened}, other)
+            self.assertEqual(denied, {"closed": True})
         messages = []
         for _ in range(3):
             messages.extend(self.api("ws_poll", **opened)["messages"])

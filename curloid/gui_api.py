@@ -6,6 +6,7 @@ from typing import cast
 from .capture import extract
 from .http_client import get, post, validate_timeout
 from .models import CurloidError, ValidationError
+from .projects import Projects
 from .requests import Request, prepare, save_request
 from .store import Store
 
@@ -62,7 +63,7 @@ def _run(action: str, request: Request, store: Store) -> Data:
         raise ValidationError("Method does not match the selected action")
     if websocket:
         from .gui_ws import sessions
-        return sessions.open(prepared.url, prepared.headers, request.timeout)
+        return sessions.open(prepared.url, prepared.headers, request.timeout, store.path)
 
     start = perf_counter()
     if prepared.payload is None:
@@ -86,10 +87,23 @@ def _run(action: str, request: Request, store: Store) -> Data:
 
 def dispatch(data: Data, store: Store, *, project: str | None = None) -> Data:
     action = _text(data, "action")
-    if action == "state":
+    projects = Projects(store, project) if project is not None else None
+    if projects is not None:
+        workspace = projects.name if data.get("workspace") is None else _text(data, "workspace")
+        project, store = projects.select(workspace)
+    elif data.get("workspace") is not None:
+        raise ValidationError("Custom databases cannot switch projects")
+    if action == "projects":
+        return {"projects": projects.names() if projects else []}
+    if action == "project_create":
+        if projects is None:
+            raise ValidationError("Custom databases cannot create projects")
+        project, store = projects.create(_text(data, "name"))
+    if action in ("state", "project_create"):
         names = store.names()
         return {
-            "project": project, "requests": names, "environments": store.environments(),
+            "project": project, "projects": projects.names() if projects else [],
+            "requests": names, "environments": store.environments(),
             "messages": store.message_names(),
             "methods": {n: "GET" if store.load_http(n)[4] is None else "POST" for n in names},
         }

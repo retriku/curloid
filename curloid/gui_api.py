@@ -105,9 +105,11 @@ def launch_context(store: Store, project: str) -> Projects:
 
 def _state(store: Store, project: str | None, projects: Projects | None) -> Data:
     names = store.names()
+    if projects and store.project_id is None:
+        store = Store(store.path, project_id=project_id(store, initialize=True))
     return {
         "project": project, "projects": projects.names() if projects else [],
-        "projectId": project_id(store, initialize=True) if projects else None,
+        "projectId": store.project_id,
         "requests": names, "environments": store.environments(),
         "messages": store.message_names(),
         "methods": {n: "GET" if store.load_http(n)[4] is None else "POST" for n in names},
@@ -127,8 +129,14 @@ def dispatch(data: Data, store: Store, *, project: str | None = None) -> Data:
             if changing and data.get("workspace") is None:
                 raise ValidationError("Select the project to change")
             if changing or "projectId" in data:
-                if _text(data, "projectId") != project_id(store):
+                expected = _text(data, "projectId")
+                if expected != project_id(store):
                     raise ValidationError("Project changed. Reload the project list.")
+                store = Store(store.path, project_id=expected)
+            elif action == "send":
+                # Bind captures even for clients that omit the optional tab identity.
+                _ = store.names()
+                store = Store(store.path, project_id=project_id(store, initialize=True))
         elif data.get("workspace") is not None or changing or data.get("projectId") is not None:
             raise ValidationError("Custom databases cannot switch or change projects")
 

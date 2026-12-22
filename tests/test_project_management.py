@@ -1,6 +1,8 @@
 """Regression tests for GUI project lifecycle and stale browser tabs."""
 
 import sqlite3
+import subprocess
+import sys
 import tempfile
 import threading
 import unittest
@@ -152,3 +154,42 @@ class ProjectManagementTest(unittest.TestCase):
                 _ = self.api("project_rename", name="busy", **selected)
         self.assertTrue(self.launcher.path.exists())
         self.assertFalse(self.launcher.path.with_name("busy.sqlite3").exists())
+
+    def test_delayed_capture_after_external_rename(self) -> None:
+        self.check_delayed_capture(reuse=False)
+
+    def test_delayed_capture_after_external_name_reuse(self) -> None:
+        self.check_delayed_capture(reuse=True)
+
+    def check_delayed_capture(self, *, reuse: bool) -> None:
+        selected = self.selection()
+        other_process = """
+import sys
+from curloid.gui_api import dispatch
+from curloid.store import Store
+store = Store(sys.argv[1])
+dispatch(dict(action="project_rename", workspace="alpha", name="beta",
+              projectId=sys.argv[2]), store, project="alpha")
+if sys.argv[3] == "reuse":
+    dispatch(dict(action="project_create", name="alpha"), store, project="alpha")
+    store.set_var("id", "replacement")
+"""
+
+        def delayed(*_args: object, **_kwargs: object) -> Response:
+            _ = subprocess.run(
+                [sys.executable, "-c", other_process, str(self.launcher.path),
+                 str(selected["projectId"]), "reuse" if reuse else "missing"],
+                check=True, timeout=10,
+            )
+            return Response(200, b'{"id":42}')
+
+        with patch("curloid.gui_api.get", delayed):
+            result = self.api("send", url="https://example.org", captureJson=["id=$.id"], **selected)
+        self.assertEqual(result["status"], 200)
+        self.assertEqual(result["body"], '{"id":42}')
+        if reuse:
+            self.assertEqual(self.launcher.variables(), {"id": "replacement"})
+        else:
+            self.assertFalse(self.launcher.path.exists())
+        self.assertIn("capture_error", result)
+        self.assertEqual(Store(self.launcher.path.with_name("beta.sqlite3")).variables(), {})

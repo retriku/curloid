@@ -27,14 +27,31 @@ def _column(rows: Iterable[tuple[str]]) -> list[str]:
 
 
 class Store:
-    def __init__(self, path: str | Path) -> None:
+    def __init__(self, path: str | Path, *, project_id: str | None = None) -> None:
         self.path: Path = Path(path)
+        self.project_id: str | None = project_id
+
+    def _verify_project(self, db: sqlite3.Connection) -> None:
+        if self.project_id is not None and not db.execute(
+            "SELECT 1 FROM project_identity WHERE slot = 1 AND token = ?", (self.project_id,)
+        ).fetchone():
+            raise StorageError("Project changed. Reopen the project.")
 
     @contextmanager
     def _connect(self) -> Generator[sqlite3.Connection, None, None]:
         try:
-            self.path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
-            with closing(sqlite3.connect(self.path)) as db, db:
+            if self.project_id is None:
+                self.path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+                connection = sqlite3.connect(self.path)
+            else:
+                # A delayed response must never recreate a removed project.
+                connection = sqlite3.connect(self.path.absolute().as_uri() + "?mode=rw", uri=True)
+            with closing(connection) as db, db:
+                _ = db.execute("PRAGMA foreign_keys = ON")
+                if self.project_id is not None:
+                    # Check the identity under the same lock as the eventual write.
+                    _ = db.execute("BEGIN IMMEDIATE")
+                    self._verify_project(db)
                 _ = db.execute(
                     """CREATE TABLE IF NOT EXISTS requests (
                         name TEXT PRIMARY KEY NOT NULL, template TEXT NOT NULL
@@ -101,7 +118,8 @@ class Store:
         """Read a request in one snapshot. A missing POST rule means a legacy GET."""
         _check_name(name)
         with self._connect() as db:
-            _ = db.execute("BEGIN")
+            if not db.in_transaction:
+                _ = db.execute("BEGIN")
             templates = _column(db.execute("SELECT template FROM requests WHERE name = ?", (name,)))
             if not templates:
                 raise StorageError(f"Unknown request {name!r}")
@@ -179,8 +197,8 @@ class Store:
     def _scopes(self) -> Generator[sqlite3.Connection, None, None]:
         """Initialize variable storage separately from legacy request operations."""
         with self._connect() as db:
-            _ = db.execute("PRAGMA foreign_keys = ON")
-            _ = db.execute("BEGIN")
+            if not db.in_transaction:
+                _ = db.execute("BEGIN")
             _ = db.execute("CREATE TABLE IF NOT EXISTS environments (name TEXT PRIMARY KEY NOT NULL)")
             _ = db.execute(
                 """CREATE TABLE IF NOT EXISTS variables (
@@ -246,10 +264,11 @@ class Store:
         if env is not None:
             _check_env(env)
         try:
-            if self.path.exists():
+            if self.project_id is not None or self.path.exists():
                 uri = self.path.absolute().as_uri() + "?mode=ro"
                 with closing(sqlite3.connect(uri, uri=True)) as db:
                     _ = db.execute("BEGIN")
+                    self._verify_project(db)
                     if db.execute(
                         "SELECT 1 FROM sqlite_master WHERE type='table' AND name='variables'"
                     ).fetchone():

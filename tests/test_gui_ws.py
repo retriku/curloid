@@ -1,16 +1,25 @@
 """Loopback integration tests for the browser API and WebSocket bridge."""
 
+from __future__ import annotations
+
 import tempfile
 import threading
 import unittest
+from collections.abc import Callable
+from functools import cached_property
 from http import HTTPStatus
 from pathlib import Path
+from typing import TYPE_CHECKING, cast
 from unittest.mock import patch
 
 from curloid.gui_api import dispatch
 from curloid.gui_ws import Sessions
 from curloid.models import TransportError
 from curloid.store import Store
+
+if TYPE_CHECKING:
+    from websockets.http11 import Request, Response
+    from websockets.sync.server import ServerConnection
 
 try:
     from websockets.sync.server import serve
@@ -20,13 +29,14 @@ except ImportError:
 
 @unittest.skipIf(serve is None, "Install requirements-ws.txt for GUI WebSocket tests")
 class GuiWebSocketTest(unittest.TestCase):
-    def setUp(self):
+    @cached_property
+    def store(self) -> Store:
         directory = self.enterContext(tempfile.TemporaryDirectory())
-        self.store = Store(Path(directory) / "requests.sqlite3")
-        self.sessions = Sessions()
-        self.enterContext(patch("curloid.gui_ws.sessions", self.sessions))
+        return Store(Path(directory) / "requests.sqlite3")
 
-    def start(self, handler, process_request=None):
+    def start(self, handler: Callable[[ServerConnection], None],
+              process_request: Callable[[ServerConnection, Request], Response | None] | None = None) -> str:
+        assert serve is not None
         server = self.enterContext(serve(
             handler, "127.0.0.1", 0, close_timeout=2, process_request=process_request,
         ))
@@ -34,22 +44,24 @@ class GuiWebSocketTest(unittest.TestCase):
         thread.start()
         self.addCleanup(thread.join, 3)
         self.addCleanup(server.shutdown)
-        self.addCleanup(self.sessions.close_all)
+        sessions = Sessions()
+        _ = self.enterContext(patch("curloid.gui_ws.sessions", sessions))
+        self.addCleanup(sessions.close_all)
         return f"ws://127.0.0.1:{server.socket.getsockname()[1]}"
 
-    def api(self, action, **data):
+    def api(self, action: str, **data: object) -> dict[str, object]:
         return dispatch({"action": action, **data}, self.store)
 
-    def test_authenticated_welcome_binary_echo_and_close(self):
-        handshakes = []
+    def test_authenticated_welcome_binary_echo_and_close(self) -> None:
+        handshakes: list[str] = []
         closed = threading.Event()
 
-        def authenticate(ws, request):
+        def authenticate(ws: ServerConnection, request: Request) -> Response | None:
             if request.headers.get("Authorization") != "Bearer test-secret":
                 return ws.respond(HTTPStatus.UNAUTHORIZED, "Missing credentials")
             handshakes.append(request.path)
 
-        def echo(ws):
+        def echo(ws: ServerConnection) -> None:
             ws.send("welcome")
             ws.send(b"\x00\xff")
             for message in ws:
@@ -70,9 +82,11 @@ class GuiWebSocketTest(unittest.TestCase):
         for action in ("ws_poll", "ws_send", "ws_close"):
             denied = dispatch({"action": action, "text": "wrong database", **opened}, other)
             self.assertEqual(denied, {"closed": True})
-        messages = []
+        messages: list[str] = []
         for _ in range(3):
-            messages.extend(self.api("ws_poll", **opened)["messages"])
+            batch = self.api("ws_poll", **opened)["messages"]
+            assert isinstance(batch, list)
+            messages.extend(cast(list[str], batch))
             if len(messages) >= 2:
                 break
         self.assertEqual(messages, ["welcome", "base64:AP8="])
@@ -83,27 +97,30 @@ class GuiWebSocketTest(unittest.TestCase):
         self.assertTrue(closed.wait(2))
         self.assertEqual(self.api("ws_poll", **opened), {"closed": True})
 
-    def test_remote_close_preserves_final_frame_without_reason(self):
-        def finish(ws):
+    def test_remote_close_preserves_final_frame_without_reason(self) -> None:
+        def finish(ws: ServerConnection) -> None:
             ws.send("last")
             ws.close(reason="test-secret")
 
         opened = self.api("ws_open", method="WS", url=self.start(finish), timeout=2)
-        messages = []
+        messages: list[str] = []
+        result: dict[str, object] = {}
         for _ in range(3):
             result = self.api("ws_poll", **opened)
             self.assertNotIn("test-secret", str(result))
-            messages.extend(result.get("messages", []))
+            batch = result.get("messages", [])
+            assert isinstance(batch, list)
+            messages.extend(cast(list[str], batch))
             if result.get("closed"):
                 break
         self.assertTrue(result.get("closed"))
         self.assertFalse(result.get("failed"))
         self.assertEqual(messages, ["last"])
 
-    def test_refuse_redirect_without_resending_credentials(self):
-        attempts = []
+    def test_refuse_redirect_without_resending_credentials(self) -> None:
+        attempts: list[str] = []
 
-        def redirect(ws, request):
+        def redirect(ws: ServerConnection, request: Request) -> Response | None:
             attempts.append(request.path)
             response = ws.respond(HTTPStatus.FOUND, "test-secret")
             response.headers["Location"] = "/redirected"
@@ -111,7 +128,7 @@ class GuiWebSocketTest(unittest.TestCase):
 
         base = self.start(lambda ws: None, redirect)
         with self.assertRaises(TransportError) as error:
-            self.api("ws_open", method="WS", url=base + "/start?token=test-secret",
+            _ = self.api("ws_open", method="WS", url=base + "/start?token=test-secret",
                      headers=["Authorization: Bearer test-secret"], timeout=2)
         self.assertEqual(attempts, ["/start?token=test-secret"])
         self.assertNotIn("test-secret", str(error.exception))

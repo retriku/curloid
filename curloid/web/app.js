@@ -76,7 +76,10 @@ async function api(action, fields = {}) {
   pending++;
   projectControls();
   try {
-    return await requestAPI(action, {workspace: library.project, ...fields});
+    const workspace = fields.workspace ?? library.project;
+    // A name can be reused after deletion. Bind operations to the database we loaded.
+    const projectId = workspace === library.project ? library.projectId : undefined;
+    return await requestAPI(action, {workspace, projectId, ...fields});
   } finally {
     pending--;
     projectControls();
@@ -128,6 +131,9 @@ function projectOptions(names) {
   if (library.project) {
     selector.replaceChildren(...names.map(name => new Option(name, name)),
       new Option("＋ New project…", ":new"), new Option("Refresh projects", ":refresh"));
+    if (library.project !== "curloid_project") {
+      selector.append(new Option("Rename project…", ":rename"), new Option("Delete project…", ":delete"));
+    }
     selector.value = library.project;
   } else {
     selector.replaceChildren(new Option("Custom database", ""));
@@ -154,54 +160,77 @@ function lockWorkspace(locked) {
   projectControls();
 }
 
-async function switchProject(name, create = false) {
+async function changeProject(action, fields, message) {
   if (switching || pending || busy || session) return;
   const unsaved = !$("dirty").hidden || pairs("vars").length || $("draft").value || $("timeout").value !== "10";
-  if (unsaved && !confirm("Discard unsaved edits and temporary values to switch projects?")) return;
+  if (unsaved && (action === "state" || action === "project_create") &&
+      !confirm("Discard unsaved edits and temporary values to switch projects?")) return;
 
   lockWorkspace(true);
   try {
-    // Keep the entire old workspace intact until the destination loads.
-    const state = create ? await api("project_create", {name}) : await api("state", {workspace: name});
+    const state = await api(action, fields);
     closeDialog();
     $("modalBody").replaceChildren();
-    $("filter").value = $("draft").value = $("savedMessage").value = "";
-    $("dirty").hidden = true;
-    showLibrary(state, "");
-    await edit();
+    if (action === "project_rename") {
+      // Only the name changed. Preserve the active request, draft and environment.
+      showLibrary(state, $("env").value);
+    } else {
+      $("filter").value = $("draft").value = $("savedMessage").value = "";
+      $("dirty").hidden = true;
+      showLibrary(state, "");
+      await edit();
+    }
     history.replaceState({workspace: state.project}, "");
-    notice((create ? "Created and opened " : "Opened ") + state.project);
+    notice(message + state.project);
   } finally {
     lockWorkspace(false);
   }
 }
 
-function newProject() {
-  const name = input("Project name");
-  const create = button("Create project", () => switchProject(name.value, true), "primary", "plus");
+function projectNameDialog(rename) {
+  const name = input("Project name", rename ? library.project : "");
+  const submit = rename
+    ? button("Rename project", () => changeProject("project_rename", {name: name.value}, "Renamed project to "), "primary")
+    : button("Create project", () => changeProject("project_create", {name: name.value}, "Created and opened "), "primary", "plus");
   name.onkeydown = event => {
     if (event.key === "Enter" && !event.isComposing) {
       event.preventDefault();
-      create.click();
+      submit.click();
     }
   };
-  const actions = row(button("Cancel", closeDialog), create);
+  const actions = row(button("Cancel", closeDialog), submit);
   actions.className = "actions";
-  dialog("New project", labeled("Project name", name),
+  dialog(rename ? "Rename project" : "New project", labeled("Project name", name),
     el("p", "Use 1–64 letters (A–Z), digits, underscores or hyphens. Start with a letter, digit or underscore. Names are saved in lowercase."), actions);
   name.focus();
+  if (rename) name.select();
+}
+
+function confirmProjectDeletion() {
+  const target = library.project;
+  const cancel = button("Cancel", closeDialog);
+  const remove = button("Delete project", () => changeProject(
+    "project_delete", {confirm: target}, "Deleted " + target + ". Opened "
+  ), "destructive", "trash");
+  const actions = row(cancel, remove);
+  actions.className = "actions";
+  dialog("Delete project?", el("p", "Permanently delete “" + target + "” and all its saved requests, environments, variables and messages?"),
+    el("p", "This cannot be undone. Unsaved edits in this tab will be discarded and curloid_project will open."), actions);
+  cancel.focus();
 }
 
 $("project").onchange = guard(async () => {
   const choice = $("project").value;
   $("project").value = library.project;
-  if (choice === ":new") return newProject();
+  if (choice === ":new") return projectNameDialog(false);
+  if (choice === ":rename") return projectNameDialog(true);
+  if (choice === ":delete") return confirmProjectDeletion();
   if (choice === ":refresh") {
     projectOptions((await api("projects")).projects);
     notice("Project list refreshed");
     return;
   }
-  if (choice !== library.project) await switchProject(choice);
+  if (choice !== library.project) await changeProject("state", {workspace: choice}, "Opened ");
 });
 $("modal").oncancel = event => { if (switching) event.preventDefault(); };
 

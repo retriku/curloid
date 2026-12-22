@@ -20,6 +20,8 @@ input::placeholder,textarea::placeholder{color:#8691a6}
 .glyph{width:17px;height:17px;stroke:currentColor;fill:none;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
 .danger,.error,#modalError{color:#bc3445}
 .danger:hover{background:#fff0f2}
+.destructive{background:#b6293e;color:white;border-color:transparent}
+.destructive:hover{background:#941f32}
 .spacer{flex:1}
 header,.brand,.local,.envbox,.search,.titlebar,.toolbar,.address,.section,.resultbar,h2,nav,.composer,.row,.actions{display:flex;align-items:center}
 header{height:68px;padding:0 28px 0 23px;border-bottom:1px solid var(--line);background:white;gap:12px}

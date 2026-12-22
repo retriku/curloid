@@ -1,15 +1,24 @@
 """Loopback session checks. The core suite runs without the optional dependency."""
 
+from __future__ import annotations
+
 import signal
 import subprocess
 import sys
 import tempfile
 import threading
 import unittest
+from collections.abc import Callable
+from functools import cached_property
 from http import HTTPStatus
 from pathlib import Path
+from typing import TYPE_CHECKING, cast
 
 from curloid.store import Store
+
+if TYPE_CHECKING:
+    from websockets.http11 import Request, Response
+    from websockets.sync.server import ServerConnection
 
 try:
     from websockets.sync.server import serve
@@ -31,12 +40,16 @@ except TransportError as error:
 
 @unittest.skipIf(serve is None, "Install requirements-ws.txt for WebSocket tests")
 class SessionTest(unittest.TestCase):
-    def setUp(self):
+    @cached_property
+    def db(self) -> Path:
         directory = self.enterContext(tempfile.TemporaryDirectory())
-        self.db = Path(directory) / "messages.sqlite3"
+        return Path(directory) / "messages.sqlite3"
 
-    def start(self, handler, *, client=_CLIENT, **kwargs):
-        server = self.enterContext(serve(handler, "127.0.0.1", 0, close_timeout=2, **kwargs))
+    def start(self, handler: Callable[[ServerConnection], None], *, client: str = _CLIENT,
+              process_request: Callable[[ServerConnection, Request], Response | None] | None = None,
+              ) -> subprocess.Popen[bytes]:
+        assert serve is not None
+        server = self.enterContext(serve(handler, "127.0.0.1", 0, close_timeout=2, process_request=process_request))
         thread = threading.Thread(target=server.serve_forever, daemon=True)
         thread.start()
         self.addCleanup(thread.join, 3)
@@ -52,11 +65,11 @@ class SessionTest(unittest.TestCase):
         self.addCleanup(watchdog.cancel)
         return proc
 
-    def test_commands_and_exact_text(self):
+    def test_commands_and_exact_text(self) -> None:
         Store(self.db).save_message("sample", '{"x": 1}')
-        received = []
+        received: list[str | bytes] = []
 
-        def collect(ws):
+        def collect(ws: ServerConnection) -> None:
             received.extend(ws)
 
         proc = self.start(collect)
@@ -71,65 +84,68 @@ class SessionTest(unittest.TestCase):
         self.assertIn(b"Unknown message", err)
         self.assertEqual(received, ['{"x": 1}', "  padded  ", '{"a":  2}', ""])
 
-    def test_eof_sends_last_line(self):
-        received = []
+    def test_eof_sends_last_line(self) -> None:
+        received: list[str | bytes] = []
         proc = self.start(lambda ws: received.extend(ws))
         _, err = proc.communicate(b"last line", timeout=8)
         self.assertEqual(proc.returncode, 0, err)
         self.assertEqual(received, ["last line"])
 
-    def test_server_close_with_partial_input(self):
+    def test_server_close_with_partial_input(self) -> None:
         release = threading.Event()
 
-        def interact(ws):
+        def interact(ws: ServerConnection) -> None:
             ws.send("unsolicited")
             ws.send(b"\x00\xff")
-            release.wait(5)
+            _ = release.wait(5)
             ws.close(reason="test-secret")
 
         proc = self.start(interact)
         self.addCleanup(release.set)
-        proc.stdin.write(b"unfinished")
+        assert proc.stdin is not None and proc.stdout is not None and proc.stderr is not None
+        _ = proc.stdin.write(b"unfinished")
         proc.stdin.flush()
         self.assertEqual(proc.stdout.readline(), b"unsolicited\n")
         self.assertEqual(proc.stdout.readline(), b"base64:AP8=\n")
         release.set()
         self.assertEqual(proc.wait(timeout=5), 0)
-        self.assertNotIn(b"test-secret", proc.stderr.read())
+        self.assertNotIn(b"test-secret", cast(bytes, proc.stderr.read()))
 
     @unittest.skipIf(sys.platform == "win32", "SIGINT delivery requires a POSIX child")
-    def test_interrupt(self):
-        def interact(ws):
+    def test_interrupt(self) -> None:
+        def interact(ws: ServerConnection) -> None:
             ws.send("ready")
             for _ in ws:
                 pass
 
         proc = self.start(interact)
+        assert proc.stdout is not None and proc.stderr is not None
         self.assertEqual(proc.stdout.readline(), b"ready\n")
         proc.send_signal(signal.SIGINT)
         self.assertEqual(proc.wait(timeout=5), 0)
-        self.assertNotIn(b"Traceback", proc.stderr.read())
+        self.assertNotIn(b"Traceback", cast(bytes, proc.stderr.read()))
 
-    def test_remote_close_with_unsupported_input_reader(self):
+    def test_remote_close_with_unsupported_input_reader(self) -> None:
         client = """
 import asyncio
 from unittest.mock import Mock
 asyncio.SelectorEventLoop.add_reader = Mock(side_effect=NotImplementedError)
 """ + _CLIENT
 
-        def interact(ws):
+        def interact(ws: ServerConnection) -> None:
             ws.send("ready")
             ws.close()
 
         proc = self.start(interact, client=client)
         self.assertEqual(proc.wait(timeout=5), 0)
+        assert proc.stdout is not None and proc.stderr is not None
         self.assertEqual(proc.stdout.read(), b"ready\n")
-        self.assertNotIn(b"Traceback", proc.stderr.read())
+        self.assertNotIn(b"Traceback", cast(bytes, proc.stderr.read()))
 
-    def test_refuse_redirect_without_leaking_credentials(self):
-        attempts = []
+    def test_refuse_redirect_without_leaking_credentials(self) -> None:
+        attempts: list[str] = []
 
-        def redirect(ws, request):
+        def redirect(ws: ServerConnection, request: Request) -> Response | None:
             attempts.append(request.path)
             response = ws.respond(HTTPStatus.FOUND, "test-secret")
             response.headers["Location"] = "/redirected"

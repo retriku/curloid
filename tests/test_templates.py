@@ -28,13 +28,13 @@ class TemplateTest(unittest.TestCase):
                 with self.assertRaises(ValidationError):
                     validate(f"https://{host}/")
                 with self.assertRaises(ValidationError):
-                    resolve(f"https://{host}/users/{{id}}", {"id": "42"})
+                    _ = resolve(f"https://{host}/users/{{id}}", {"id": "42"})
 
     def test_repeated_values_unicode_and_existing_escapes(self):
         self.assertEqual(
             resolve("https://example.org/a%20b/{x}/{x}?q={x}&n=%2B", {"x": "雪+%/"}),
             "https://example.org/a%20b/%E9%9B%AA%2B%25%2F/%E9%9B%AA%2B%25%2F"
-            "?q=%E9%9B%AA%2B%25%2F&n=%2B",
+            + "?q=%E9%9B%AA%2B%25%2F&n=%2B",
         )
 
     def test_invalid_templates(self):
@@ -56,7 +56,7 @@ class TemplateTest(unittest.TestCase):
         self.assertEqual(resolve(template, {"scheme": "https", "host": "api.example.com", "port": ""}),
                          "https://api.example.com")
         with self.assertRaisesRegex(ValidationError, "Missing variables: port"):
-            resolve(template, {"scheme": "https", "host": "api.example.com"})
+            _ = resolve(template, {"scheme": "https", "host": "api.example.com"})
         self.assertEqual(resolve("{Scheme}://[::1]:8000", {"Scheme": "HTTP"}), "HTTP://[::1]:8000")
         for port in ("", "1", "65535"):
             expected = ":" + port if port else ""
@@ -72,10 +72,10 @@ class TemplateTest(unittest.TestCase):
     def test_invalid_schemes_and_ports(self):
         for scheme in ("", "ftp", "file", "http:", "http://x", "https ", "http+s"):
             with self.subTest(scheme=scheme), self.assertRaises(ValidationError):
-                resolve("{s}://x/", {"s": scheme})
+                _ = resolve("{s}://x/", {"s": scheme})
         for port in ("0", "65536", "+1", "-1", "８", " 80", "8/0", "9" * 5000, "80#"):
             with self.subTest(port=port[:12]), self.assertRaises(ValidationError):
-                resolve("http://x:{p}", {"p": port})
+                _ = resolve("http://x:{p}", {"p": port})
         for url in ("http://x:0", "http://x:", "http://x:８", "http://[::1]:0"):
             with self.subTest(url=url), self.assertRaises(ValidationError):
                 validate(url)
@@ -93,7 +93,7 @@ class TemplateTest(unittest.TestCase):
             "https://us-east.example.com:8443/a%2Fb?q=us-east",
         )
         with self.assertRaisesRegex(ValidationError, "Missing variables: Host"):
-            resolve("https://{Host}/", {"host": "example.org"})
+            _ = resolve("https://{Host}/", {"host": "example.org"})
 
     def test_same_value_in_host_path_and_query(self):
         self.assertEqual(
@@ -109,10 +109,10 @@ class TemplateTest(unittest.TestCase):
             "[::1]:80", "[bad]", "[::1%25zone]", "[127.0.0.1]", "{other}",
         ):
             with self.subTest(host=host), self.assertRaises(ValidationError):
-                resolve("http://{host}:8080/", {"host": host})
+                _ = resolve("http://{host}:8080/", {"host": host})
         for label in ("", "a.b", "[::1]", "name:80"):
             with self.subTest(label=label), self.assertRaises(ValidationError):
-                resolve("https://{region}.example.org", {"region": label})
+                _ = resolve("https://{region}.example.org", {"region": label})
 
     def test_invalid_host_templates(self):
         for url in ("http://{host}:{port}0", "http://{user}@x", "http://{host}..com",
@@ -122,11 +122,11 @@ class TemplateTest(unittest.TestCase):
 
     def test_reports_both_mismatches(self):
         with self.assertRaisesRegex(ValidationError, "Missing variables: id.*Unexpected variables: x"):
-            resolve("https://example.org/{id}", {"x": "42"})
+            _ = resolve("https://example.org/{id}", {"x": "42"})
 
 
 class PreviewTest(unittest.TestCase):
-    def preview(self, *args):
+    def preview(self, *args: str):
         return subprocess.run(
             [sys.executable, "-m", "curloid", "run", "--dry-run", *args],
             text=True, capture_output=True,
@@ -188,10 +188,10 @@ class BaseURLTest(unittest.TestCase):
                      "http://x#", "http://x/#frag", "http://x/{id}", "{scheme}://x",
                      "https://{host}", "https://x/a b", "https://x/%zz"):
             with self.subTest(base=base), self.assertRaises(ValidationError):
-                resolve("{base}/users", {"base": base})
+                _ = resolve("{base}/users", {"base": base})
         for template in ("{base}users", "{base}:8080/", "{base}?{key}=1", "{base}/#{x}",
                          "{base}/bad%xx", "{base}/{{id}}"):
             with self.subTest(template=template), self.assertRaises(ValidationError):
                 validate(template)
         with self.assertRaisesRegex(ValidationError, "Missing variables: Base"):
-            resolve("{Base}/users", {"base": "http://localhost"})
+            _ = resolve("{Base}/users", {"base": "http://localhost"})

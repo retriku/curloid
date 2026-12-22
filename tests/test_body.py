@@ -39,12 +39,12 @@ class BodyTest(unittest.TestCase):
                          '["secret", -Infinity]', '["secret"] extra', "", "[" * 2000,
                          r'{"secret":"\ud800"}', r'{"\udfff":"secret"}'):
             with self.subTest(template=template[:20]), self.assertRaises(ValidationError) as error:
-                body_keys(template, is_json=True)
+                _ = body_keys(template, is_json=True)
             self.assertNotIn("secret", str(error.exception))
 
     def test_missing_values_and_invalid_unicode(self):
         for template, mode in (("{x}", False), ('["{x}"]', True)):
             with self.assertRaisesRegex(ValidationError, "Missing variables: x"):
-                resolve_body(template, {"X": "ignored"}, is_json=mode)
+                _ = resolve_body(template, {"X": "ignored"}, is_json=mode)
             with self.assertRaises(ValidationError):
-                resolve_body(template, {"x": "\ud800"}, is_json=mode)
+                _ = resolve_body(template, {"x": "\ud800"}, is_json=mode)

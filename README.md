@@ -34,6 +34,15 @@ Sessions opened with a custom database file stay on that file. To use the dropdo
 - Other projects use `~/.curloid/projects/<name>.sqlite3`. Curloid creates the database on first access. Names are case-insensitive and stored in lowercase. Use 1–64 ASCII letters, digits, underscores or hyphens. The first character cannot be a hyphen.
 - An explicit `--project` takes precedence over `CURLOID_DB`. Choose either `--db` or `--project` on the command line. With neither flag, `CURLOID_DB` still overrides the default database. The GUI labels file overrides **Custom database**.
 
+### Rename or delete a project
+
+Open the project you want to manage and use the **Project** dropdown. Finish any requests and disconnect live WebSockets first.
+
+- **Rename project…** keeps the saved data, selected environment and current draft. Enter an unused name, then click **Rename project**. Use the new name with `--project` in the CLI.
+- **Delete project…** opens a confirmation showing the project name. Choose **Cancel** to keep everything. Choosing **Delete project** permanently removes the database, clears the editor and opens `curloid_project`. Back up the database first if you may need it again.
+
+The default `curloid_project` and custom database files are protected from both actions. Reload any other tabs that were using the old name.
+
 ## Browser interface
 
 From the checkout, run

@@ -20,7 +20,7 @@ class HeaderCaptureTest(unittest.TestCase):
     def test_missing_header_discards_partial_output(self):
         response = Response(200, b"secret", (("X-User", "secret"),))
         with self.assertRaises(CaptureError) as error:
-            extract(response, ["user=X-User", "missing=X-Missing"], [])
+            _ = extract(response, ["user=X-User", "missing=X-Missing"], [])
         self.assertNotIn("secret", str(error.exception))
 
     def test_invalid_assignments_and_duplicates(self):
@@ -67,7 +67,7 @@ class JsonCaptureTest(unittest.TestCase):
         ):
             with self.subTest(body=body[:20], selector=selector):
                 with self.assertRaises(CaptureError) as error:
-                    extract(Response(200, body), [], ["v=" + selector])
+                    _ = extract(Response(200, body), [], ["v=" + selector])
                 self.assertNotIn("secret", str(error.exception))
 
     def test_invalid_selectors(self):

@@ -1,11 +1,9 @@
-"""Compatibility for test classes overriding standard library methods."""
+"""Static override checks for tests without a runtime dependency on Python 3.11."""
 
-try:
-    from typing import override as override
-except ImportError:
-    from typing import TypeVar
+from typing import TypeVar
 
-    _T = TypeVar("_T")
+_T = TypeVar("_T")
 
-    def override(method: _T, /) -> _T:
-        return method
+
+def override(method: _T, /) -> _T:
+    return method

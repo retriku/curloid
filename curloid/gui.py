@@ -9,7 +9,7 @@ from pathlib import Path
 from socketserver import TCPServer
 from typing import ClassVar, cast
 
-from .gui_api import Data, dispatch
+from .gui_api import Data, dispatch, launch_context
 from .models import CurloidError, TransportError, ValidationError
 from .store import Store
 
@@ -32,6 +32,8 @@ class LocalServer(ThreadingHTTPServer):
     def __init__(self, store: Store, port: int = 0, *, project: str | None = None):
         self.store: Store = store
         self.project: str | None = project
+        if project is not None:
+            _ = launch_context(store, project)
         self.token: str = secrets.token_urlsafe(32)
         super().__init__(("127.0.0.1", port), Handler)
         self.host: str = f"127.0.0.1:{self.server_port}"

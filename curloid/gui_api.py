@@ -1,12 +1,16 @@
 """Operations available to the authenticated local browser session."""
 
+from collections import Counter
+from pathlib import Path
+from threading import RLock
 from time import perf_counter
 from typing import cast
+from weakref import WeakKeyDictionary
 
 from .capture import extract
 from .http_client import get, post, validate_timeout
 from .models import CurloidError, ValidationError
-from .projects import Projects
+from .projects import DEFAULT_PROJECT, Projects, project_id
 from .requests import Request, prepare, save_request
 from .store import Store
 
@@ -85,28 +89,83 @@ def _run(action: str, request: Request, store: Store) -> Data:
     return result
 
 
+# Hold the lock only while choosing or changing a project. Network operations
+# run concurrently, retaining a lease until any response captures are saved.
+_lock = RLock()
+_launchers: WeakKeyDictionary[Store, Projects] = WeakKeyDictionary()
+_active: Counter[Path] = Counter()
+
+
+def launch_context(store: Store, project: str) -> Projects:
+    with _lock:
+        if store not in _launchers:
+            _launchers[store] = Projects(store, project)
+        return _launchers[store]
+
+
+def _state(store: Store, project: str | None, projects: Projects | None) -> Data:
+    names = store.names()
+    return {
+        "project": project, "projects": projects.names() if projects else [],
+        "projectId": project_id(store, initialize=True) if projects else None,
+        "requests": names, "environments": store.environments(),
+        "messages": store.message_names(),
+        "methods": {n: "GET" if store.load_http(n)[4] is None else "POST" for n in names},
+    }
+
+
 def dispatch(data: Data, store: Store, *, project: str | None = None) -> Data:
     action = _text(data, "action")
-    projects = Projects(store, project) if project is not None else None
-    if projects is not None:
-        workspace = projects.name if data.get("workspace") is None else _text(data, "workspace")
-        project, store = projects.select(workspace)
-    elif data.get("workspace") is not None:
-        raise ValidationError("Custom databases cannot switch projects")
-    if action == "projects":
-        return {"projects": projects.names() if projects else []}
-    if action == "project_create":
-        if projects is None:
-            raise ValidationError("Custom databases cannot create projects")
-        project, store = projects.create(_text(data, "name"))
-    if action in ("state", "project_create"):
-        names = store.names()
-        return {
-            "project": project, "projects": projects.names() if projects else [],
-            "requests": names, "environments": store.environments(),
-            "messages": store.message_names(),
-            "methods": {n: "GET" if store.load_http(n)[4] is None else "POST" for n in names},
-        }
+    changing = action in ("project_rename", "project_delete")
+    with _lock:
+        projects = None
+        if project is not None:
+            projects = launch_context(store, project)
+            projects.refresh_launcher()
+            workspace = projects.name if data.get("workspace") is None else _text(data, "workspace")
+            project, store = projects.select(workspace)
+            if changing and data.get("workspace") is None:
+                raise ValidationError("Select the project to change")
+            if changing or "projectId" in data:
+                if _text(data, "projectId") != project_id(store):
+                    raise ValidationError("Project changed. Reload the project list.")
+        elif data.get("workspace") is not None or changing or data.get("projectId") is not None:
+            raise ValidationError("Custom databases cannot switch or change projects")
+
+        if action == "projects":
+            return {"projects": projects.names() if projects else []}
+        if action == "project_create":
+            if projects is None:
+                raise ValidationError("Custom databases cannot create projects")
+            project, store = projects.create(_text(data, "name"))
+        if changing and projects is not None and project is not None:
+            from .gui_ws import sessions
+            if _active[store.path] or sessions.active_for(store.path):
+                raise ValidationError("Project in use. Finish requests and disconnect WebSockets first.")
+            target = _text(data, "name") if action == "project_rename" else None
+            if target is None and _text(data, "confirm") != project:
+                raise ValidationError("Confirm deletion with the exact project name")
+            if target is None:
+                # Prepare the full fallback before irreversibly removing anything.
+                fallback_name, fallback = projects.select(DEFAULT_PROJECT)
+                _ = _state(fallback, fallback_name, projects)
+            project, store = projects.change(project, store, target, _text(data, "projectId"))
+        if changing or action in ("state", "project_create"):
+            state = _state(store, project, projects)
+            if projects is not None and project == projects.name:
+                projects.initialized = True
+            return state
+        _active[store.path] += 1
+    try:
+        return _dispatch(action, data, store)
+    finally:
+        with _lock:
+            _active[store.path] -= 1
+            if not _active[store.path]:
+                del _active[store.path]
+
+
+def _dispatch(action: str, data: Data, store: Store) -> Data:
     if action in ("send", "preview", "ws_open"):
         return _run(action, _request(data), store)
     if action in ("ws_poll", "ws_send", "ws_close"):

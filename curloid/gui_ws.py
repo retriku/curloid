@@ -112,6 +112,10 @@ class Sessions:
             item.socket.close()
             return {"messages": frames, "closed": True, "failed": not isinstance(error, ConnectionClosedOK)}
 
+    def active_for(self, database: Path) -> bool:
+        with self._lock:
+            return any(item.database == database for item in self._active.values())
+
     def close_all(self) -> None:
         with self._lock:
             if self._timer is not None:

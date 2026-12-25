@@ -3,6 +3,7 @@
 import json
 import secrets
 import sys
+from tempfile import NamedTemporaryFile
 import webbrowser
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -25,6 +26,36 @@ _CSP = (
     "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; "
     "connect-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'"
 )
+
+
+_THEMES = ("system", "light", "dark")
+
+
+def _theme() -> str:
+    try:
+        with (Path.home() / ".curloid" / "theme").open(encoding="ascii") as source:
+            value = source.read(16).strip()
+    except (OSError, UnicodeError):
+        return "system"
+    return value if value in _THEMES else "system"
+
+
+def _save_theme(value: object) -> Data:
+    if not isinstance(value, str) or value not in _THEMES:
+        raise ValidationError("Choose System, Light or Dark")
+    directory = Path.home() / ".curloid"
+    try:
+        directory.mkdir(mode=0o700, parents=True, exist_ok=True)
+        with NamedTemporaryFile(dir=directory, delete=False) as target:
+            temp = Path(target.name)
+            _ = target.write(value.encode("ascii"))
+        try:
+            _ = temp.replace(directory / "theme")
+        finally:
+            temp.unlink(missing_ok=True)
+    except OSError:
+        raise ValidationError("Could not save the color theme") from None
+    return {"theme": value}
 
 
 # typing.override is unavailable on Python 3.11.
@@ -98,6 +129,9 @@ class Handler(BaseHTTPRequestHandler):
             payload = (_WEB / filename).read_bytes()
         except OSError:
             return self._json(500, {"error": "Interface resource unavailable"})
+        if filename == "index.html":
+            # Apply the saved scheme before first paint, even on a new GUI port.
+            payload = payload.replace(b'data-theme="system"', f'data-theme="{_theme()}"'.encode(), 1)
         self._reply(200, payload, mime)
 
     def do_POST(self) -> None:
@@ -122,7 +156,11 @@ class Handler(BaseHTTPRequestHandler):
             data = cast(object, json.loads(raw.decode("utf-8")))
             if not isinstance(data, dict):
                 raise ValueError
-            result = dispatch(cast(Data, data), self.local.store, project=self.local.project)
+            fields = cast(Data, data)
+            if fields.get("action") == "theme":
+                result = _save_theme(fields.get("value"))
+            else:
+                result = dispatch(fields, self.local.store, project=self.local.project)
         except CurloidError as error:
             return self._json(400, {"error": str(error)})
         except (ValueError, RecursionError, OverflowError):

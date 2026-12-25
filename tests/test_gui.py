@@ -136,6 +136,19 @@ class GuiTest(unittest.TestCase):
         self.assertEqual(self.store.environments(), ["dev"])
         self.assertNotIn(str(self.path), json.dumps(state))
 
+    def test_local_theme_preference(self) -> None:
+        with patch("curloid.gui.Path.home", return_value=self.path.parent):
+            self.assertIn(b'data-theme="system"', self.request("GET", "/")[2])
+            for value in ("dark", "light", "system"):
+                self.assertEqual(self.api("theme", value=value), {"theme": value})
+                self.assertIn(f'data-theme="{value}"'.encode(), self.request("GET", "/index.html")[2])
+            _ = self.api("theme", 400, value="invalid")
+            self.assertFalse(self.path.exists())
+            path = self.path.parent / ".curloid" / "theme"
+            self.assertEqual(path.read_text(), "system")
+            _ = path.write_text('dark" injected="1')
+            self.assertIn(b'data-theme="system"', self.request("GET", "/")[2])
+
     def test_only_bundled_assets_and_no_secret_in_page(self) -> None:
         self.assertEqual(self.server.server_address[0], "127.0.0.1")
         assets = self.path.parent / "assets"

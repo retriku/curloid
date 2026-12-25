@@ -26,6 +26,27 @@ function icon(name) {
 }
 document.querySelectorAll("[data-icon]").forEach(node => node.prepend(icon(node.dataset.icon)));
 
+const theme = $("theme");
+function applyTheme(value) {
+  document.documentElement.dataset.theme = value;
+  theme.value = value;
+  theme.parentElement.querySelector("svg")?.remove();
+  theme.before(icon(value));
+}
+applyTheme(document.documentElement.dataset.theme);
+theme.onchange = async () => {
+  const value = theme.value;
+  applyTheme(value);
+  theme.disabled = true;
+  try {
+    await requestAPI("theme", {value});
+  } catch (error) {
+    notice("Theme applied for this tab only. " + error.message, true);
+  } finally {
+    theme.disabled = false;
+  }
+};
+
 function input(label, value = "", tag = "input") {
   const field = el(tag);
   field.placeholder = label;

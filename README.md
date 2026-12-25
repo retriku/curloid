@@ -76,6 +76,8 @@ python3 -m curloid --project billing git pull
 
 ## Browser interface
 
+Use **Color theme** at the right of the header to choose **System**, **Light** or **Dark**. System follows your device’s appearance. The choice applies immediately and stays on this computer in `~/.curloid/theme` across projects and restarts.
+
 From the checkout, run
 
 ```sh

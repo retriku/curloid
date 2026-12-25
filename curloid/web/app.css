@@ -115,6 +115,18 @@ dialog p{color:var(--muted);line-height:1.6;margin:12px 0;overflow-wrap:anywhere
 dialog .actions{margin-top:18px;justify-content:end}
 #modalError:not(:empty){margin-top:10px}
 .key{flex:1;overflow-wrap:anywhere;font-family:var(--mono)}
+dialog:has(.git-panel){width:min(640px,94vw);overflow-wrap:anywhere}
+.git-panel strong{min-width:0}
+.git-panel code,.git-diff{font:12px/1.6 var(--mono)}
+.git-panel .row code{padding:1px 8px;border-radius:6px;color:var(--blue);background:var(--tint)}
+.git-remote{display:block;margin-top:6px;color:var(--muted)}
+.git-panel summary{cursor:pointer;font-size:13px;font-weight:550}
+.git-panel details+details{margin-top:12px}
+.git-panel p{font-size:13px}
+.git-panel .git-state,.git-panel .git-warning{padding:10px 12px;border-radius:8px;color:#3143ae;background:var(--tint)}
+.git-panel .git-warning{color:#874400;background:#fff2da}
+.git-diff{margin:10px 0 0;padding:12px;max-height:36vh;overflow:auto;white-space:pre-wrap;background:#f7f8fb;border:1px solid var(--line);border-radius:8px;tab-size:2}
+.git-panel .actions{flex-wrap:wrap}
 @media(max-width:900px){
 #layout{grid-template-columns:205px minmax(0,1fr)}
 main{padding:18px;gap:14px}

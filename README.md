@@ -43,6 +43,37 @@ Open the project you want to manage and use the **Project** dropdown. Finish any
 
 The default `curloid_project` and custom database files are protected from both actions. Reload any other tabs that were using the old name.
 
+### Share a project with Git
+
+Use one **dedicated, initially empty repository** per project. Create it without a README, license or other files. Give collaborators access through GitHub, GitLab or your Git host. Contributors need permission to push to `main`. Git is optional for local projects.
+
+Install Git 2.29 or newer and configure your Git author name and email globally. Use an SSH key available to your agent with the host already trusted, or an HTTPS credential helper that works without prompting. Never put passwords or access tokens in the URL. You can also use an absolute path to a **trusted** local bare Git repository. Its server hooks may run as your user.
+
+1. In **Project → Git sharing…**, choose **Share this project**, enter the remote and review the outgoing files. Confirm to create the first commit.
+2. On another machine create an empty named project. Choose **Git sharing… → Join a shared project**, enter the same URL and review before importing.
+3. Set private values on each machine. Save edits locally, then use **Review push** to commit and push. Others can **Review pull** to see changes before applying them. Reopen the dialog or refresh to see status, differences and recent commits.
+
+The CLI works the same way. Each change prints a preview. Review it, then repeat **that command** with the printed `--confirm TOKEN` before proceeding. A changed preview needs a new confirmation.
+
+```sh
+python3 -m curloid --project billing git share git@github.com:team/billing.git -m "Share billing"
+# On another machine, using the same repository
+python3 -m curloid --project team git join git@github.com:team/billing.git
+python3 -m curloid --project team git status
+python3 -m curloid --project team git history
+python3 -m curloid --project team git diff
+# After saving local changes
+python3 -m curloid --project team git push -m "Update billing requests"
+# Back on the first machine
+python3 -m curloid --project billing git pull
+```
+
+**Privacy.** Git stores canonical JSON in `curloid.json`, `requests/`, `messages/` and `environments/`. Use Curloid to edit these files. Each machine keeps SQLite, variable values, captured tokens and unreferenced keys local. Placeholders and capture rules travel with templates. Replace hardcoded credentials with variables. Curloid rejects common literal authentication headers and credential query parameters. Review all literals including bodies, messages and commit text for secrets before publishing. Check incoming destinations and headers before running requests that use local credentials. Imports never run requests. An environment with private values cannot be removed by a pull until you move or unset those values.
+
+**Conflicts.** If both sides changed, compare local to remote with `git diff` through Curloid. Choose one entire version. Use `git push --resolve local` to publish local files as a new commit, retaining earlier history. Use `git pull --resolve remote` to replace local edits. Curloid keeps one local conflict backup. Run `python3 -m curloid --project billing git restore` to preview swapping it with the current saved templates. There is no automatic merge.
+
+**Offline use.** Continue saving locally until you reconnect. Use `git unlink` through Curloid to disconnect even offline. Join again if your saved templates match the remote exactly. Renaming a local project preserves its link. Deleting it also deletes its local backup. Neither action changes the remote. Custom database paths do not support sharing.
+
 ## Browser interface
 
 From the checkout, run

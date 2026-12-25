@@ -130,7 +130,8 @@ function projectOptions(names) {
   const selector = $("project");
   if (library.project) {
     selector.replaceChildren(...names.map(name => new Option(name, name)),
-      new Option("＋ New project…", ":new"), new Option("Refresh projects", ":refresh"));
+      new Option("＋ New project…", ":new"), new Option("Git sharing…", ":git"),
+      new Option("Refresh projects", ":refresh"));
     if (library.project !== "curloid_project") {
       selector.append(new Option("Rename project…", ":rename"), new Option("Delete project…", ":delete"));
     }
@@ -160,10 +161,13 @@ function lockWorkspace(locked) {
   projectControls();
 }
 
+function hasRequestDraft() {
+  return !$("dirty").hidden || pairs("vars").length || $("timeout").value !== "10";
+}
+
 async function changeProject(action, fields, message) {
   if (switching || pending || busy || session) return;
-  const unsaved = !$("dirty").hidden || pairs("vars").length || $("draft").value || $("timeout").value !== "10";
-  if (unsaved && (action === "state" || action === "project_create") &&
+  if ((hasRequestDraft() || $("draft").value) && (action === "state" || action === "project_create") &&
       !confirm("Discard unsaved edits and temporary values to switch projects?")) return;
 
   lockWorkspace(true);
@@ -215,7 +219,7 @@ function confirmProjectDeletion() {
   const actions = row(cancel, remove);
   actions.className = "actions";
   dialog("Delete project?", el("p", "Permanently delete “" + target + "” and all its saved requests, environments, variables and messages?"),
-    el("p", "This cannot be undone. Unsaved edits in this tab will be discarded and curloid_project will open."), actions);
+    el("p", "This cannot be undone. Unsaved edits in this tab will be discarded and curloid_project will open. Any remote Git repository stays intact."), actions);
   cancel.focus();
 }
 
@@ -223,6 +227,7 @@ $("project").onchange = guard(async () => {
   const choice = $("project").value;
   $("project").value = library.project;
   if (choice === ":new") return projectNameDialog(false);
+  if (choice === ":git") return gitDialog();
   if (choice === ":rename") return projectNameDialog(true);
   if (choice === ":delete") return confirmProjectDeletion();
   if (choice === ":refresh") {
@@ -256,6 +261,149 @@ function labeled(label, field) {
   const node = el("label", label);
   node.append(field);
   return node;
+}
+
+// Keep the project and the review screen fixed while Git is running.
+async function gitCall(fields) {
+  if (switching || pending || busy || session) throw Error("Finish the current operation first.");
+  lockWorkspace(true);
+  const heading = $("modalTitle").textContent;
+  $("modalTitle").textContent = fields.confirm ? "Applying changes…" : "Checking Git…";
+  try {
+    const result = await api("git", fields);
+    if (fields.confirm) {
+      if (!result.done) throw Error("Changes were not applied. Review the project again.");
+      closeDialog();
+      await refresh();
+      if (["join", "pull"].includes(fields.operation)) {
+        $("filter").value = "";
+        await edit();
+      }
+    }
+    return result;
+  } finally {
+    $("modalTitle").textContent = heading;
+    lockWorkspace(false);
+  }
+}
+
+function gitPanel(remote) {
+  const panel = el("div", "", "git-panel");
+  const project = row(el("strong", library.project), el("code", "main"));
+  panel.append(project);
+  if (remote) panel.append(el("code", remote, "git-remote"));
+  return panel;
+}
+
+function gitActions(...items) {
+  const actions = row(...items);
+  actions.className = "actions";
+  return actions;
+}
+
+async function reviewGit(fields) {
+  const op = fields.operation;
+  const incoming = op === "pull" || op === "join";
+  if (incoming && hasRequestDraft()) {
+    throw Error("Save or discard request edits, clear temporary values and reset the timeout to 10 before importing.");
+  }
+  if (fields.message === "") throw Error("Enter a commit message.");
+  const change = await gitCall(fields);
+  if (!change.token) throw Error("No changes to review.");
+  const panel = gitPanel(change.remote || fields.remote);
+  const labels = {share: "Share project", join: "Join project", push: "Commit & push", pull: "Pull changes", unlink: "Disconnect"};
+  const completed = {share: "Shared project", join: "Joined project", push: "Pushed changes", pull: "Pulled changes", unlink: "Disconnected Git"};
+  if (fields.message) panel.append(el("p", "Commit message · " + fields.message));
+  if (fields.resolve) panel.append(el("p", incoming
+    ? "The remote version will replace local edits across the entire project."
+    : "Your local version will replace the entire shared project in a new commit.", "git-warning"));
+  panel.append(el("p", op === "unlink" ? "Keep the local project and remote repository. Only the connection will be removed."
+    : incoming ? "Review destinations, headers and capture rules. Imported requests can use your private variables when you run them."
+    : "Only saved changes will be shared. Variable values stay local. Check the preview and commit message for embedded secrets."));
+  for (const warning of change.warnings) panel.append(el("p", warning, "git-warning"));
+  if (change.diff) {
+    const diff = el("pre", change.diff, "git-diff");
+    diff.tabIndex = 0;
+    panel.append(diff);
+  }
+  const previous = $("modalBody").firstElementChild;
+  const back = button("Back", () => dialog("Git sharing", previous));
+  panel.append(gitActions(back, button(labels[op], async () => {
+    await gitCall({...fields, confirm: change.token});
+    notice(completed[op] + " · " + library.project);
+  }, fields.resolve ? "destructive" : "primary")));
+  dialog("Review · " + labels[op], panel);
+  back.focus({preventScroll: true});
+  $("modal").scrollTop = 0;
+}
+
+async function gitDialog() {
+  const disconnect = button("Disconnect…", () => reviewGit({operation: "unlink"}));
+  const refreshGit = button("Refresh", gitDialog);
+  dialog("Git sharing", gitPanel());
+  let status;
+  try {
+    status = await gitCall({operation: "status"});
+  } catch (error) {
+    $("modalBody").firstElementChild.append(gitActions(disconnect, refreshGit));
+    throw error;
+  }
+  const panel = gitPanel(status.remote);
+  const message = input("Commit message", status.linked ? "" : "Share Curloid project");
+  const commit = labeled("Commit message", message);
+  if (!status.linked) {
+    const remote = input("Git remote");
+    remote.placeholder = "git@github.com:team/project.git";
+    const mode = el("select");
+    mode.append(new Option("Share this project", "share"), new Option("Join a shared project", "join"));
+    const hint = el("p");
+    const review = button("Review changes", () => {
+      const repository = remote.value.trim();
+      if (!repository) throw Error("Enter a Git remote.");
+      return reviewGit({operation: mode.value, remote: repository,
+        ...(mode.value === "share" ? {message: message.value.trim()} : {})});
+    }, "primary");
+    mode.onchange = () => {
+      commit.hidden = mode.value === "join";
+      hint.textContent = commit.hidden
+        ? "Use a fresh, empty local project to import an existing Curloid repository."
+        : "Publish saved requests, messages and environment definitions to an empty repository.";
+    };
+    mode.onchange();
+    panel.append(labeled("Action", mode), hint, labeled("Git remote", remote),
+      el("p", "Use SSH, HTTPS or an absolute path to a bare repository. Use your existing Git credentials. Keep tokens out of the URL."),
+      commit, gitActions(button("Cancel", closeDialog), review));
+    dialog("Git sharing", panel);
+    remote.focus();
+    return;
+  }
+  const conflict = status.state === "conflict";
+  const states = {
+    clean: "Up to date", ahead: "Local changes ready to publish", behind: "Remote changes available",
+    conflict: "Both versions changed. Review which version to keep for the whole project."
+  };
+  panel.append(el("p", states[status.state], conflict ? "git-warning" : "git-state"));
+  for (const [label, content] of [["Changes · local → remote", status.diff], ["Recent commits", status.history.join("\n")]]) {
+    if (!content) continue;
+    const details = el("details");
+    const text = el("pre", content, "git-diff");
+    text.tabIndex = 0;
+    details.append(el("summary", label), text);
+    panel.append(details);
+  }
+  const actions = gitActions(disconnect, refreshGit, el("span", "", "spacer"));
+  if (conflict || status.state === "behind") {
+    actions.append(button(conflict ? "Review remote" : "Review pull", () =>
+      reviewGit({operation: "pull", ...(conflict ? {resolve: "remote"} : {})}), conflict ? "" : "primary"));
+  }
+  if (conflict || status.state === "ahead") {
+    panel.append(commit);
+    actions.append(button(conflict ? "Review local" : "Review push", () =>
+      reviewGit({operation: "push", message: message.value.trim(), ...(conflict ? {resolve: "local"} : {})}), conflict ? "" : "primary"));
+  }
+  panel.append(actions);
+  dialog("Git sharing", panel);
+  refreshGit.focus();
 }
 
 async function manage() {

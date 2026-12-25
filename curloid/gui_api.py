@@ -94,6 +94,7 @@ def _run(action: str, request: Request, store: Store) -> Data:
 _lock = RLock()
 _launchers: WeakKeyDictionary[Store, Projects] = WeakKeyDictionary()
 _active: Counter[Path] = Counter()
+_syncing: set[Path] = set()
 
 
 def launch_context(store: Store, project: str) -> Projects:
@@ -163,17 +164,33 @@ def dispatch(data: Data, store: Store, *, project: str | None = None) -> Data:
             if projects is not None and project == projects.name:
                 projects.initialized = True
             return state
+        if store.path in _syncing:
+            raise ValidationError("Git operation in progress. Try again shortly.")
+        if action == "git":
+            from .gui_ws import sessions
+            if projects is None or store.project_id is None:
+                raise ValidationError("Select a named project before sharing")
+            if _active[store.path] or sessions.active_for(store.path):
+                raise ValidationError("Finish requests and disconnect WebSockets before sharing.")
+            _syncing.add(store.path)
         _active[store.path] += 1
     try:
         return _dispatch(action, data, store)
     finally:
         with _lock:
+            if action == "git":
+                _syncing.discard(store.path)
             _active[store.path] -= 1
             if not _active[store.path]:
                 del _active[store.path]
 
 
 def _dispatch(action: str, data: Data, store: Store) -> Data:
+    if action == "git":
+        from .sharing import sync
+        return sync(store, _text(data, "operation"), remote=_text(data, "remote", ""),
+                    message=_text(data, "message", ""), resolve=_text(data, "resolve", ""),
+                    confirm=_text(data, "confirm", ""))
     if action in ("send", "preview", "ws_open"):
         return _run(action, _request(data), store)
     if action in ("ws_poll", "ws_send", "ws_close"):

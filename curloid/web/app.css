@@ -20,6 +20,8 @@
   --badge:light-dark(#f1f3f8,#293449);
   --get:light-dark(#00765d,#63dfbe);
   --post:light-dark(#a95903,#ffc078);
+  --put:light-dark(#155ca7,#87caff);
+  --patch:light-dark(#7634af,#e1acff);
   --ws:light-dark(#7544ca,#ccabff);
   --info:light-dark(#3247b9,#bbc8ff);
   --success:light-dark(#057a5b,#71e2b9);
@@ -90,8 +92,7 @@ aside{padding:23px 16px;border-right:1px solid var(--line);background:var(--surf
 .library button.active{background:var(--tint);color:var(--blue)}
 .library p{font-size:12px;padding:4px 5px;color:var(--muted);line-height:1.6}
 .library button span,h1{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.library b{font:700 11px var(--mono);color:var(--get);width:31px;text-align:left}
-.library b.post{color:var(--post)}
+.library b{font:700 11px var(--mono);color:var(--get);flex:0 0 6ch;text-align:left}
 main{width:100%;max-width:1460px;margin:0 auto;padding:24px clamp(20px,3vw,48px) 28px;display:flex;flex-direction:column;gap:18px;min-width:0}
 .titlebar,.toolbar,.resultbar,.row,.composer,.actions{gap:10px}
 .titlebar{min-height:36px}
@@ -102,7 +103,10 @@ h2 .glyph{color:var(--muted)}
 .toolbar{gap:12px}
 .address{flex:1;height:48px;min-width:0;padding:0 8px;border-radius:10px;box-shadow:0 1px 3px #13255306}
 #method{color:var(--get);font-size:13px;font-weight:700;border:0;border-radius:0;border-right:1px solid var(--line);height:26px;padding:0 10px 0 5px}
-#method.post{color:var(--post)}
+#method.post,.library b.post{color:var(--post)}
+#method.put,.library b.put{color:var(--put)}
+#method.patch,.library b.patch{color:var(--patch)}
+#method.delete,.library b.delete{color:var(--danger)}
 #method.ws{color:var(--ws)}
 #url{flex:1;border:0;font:14px var(--mono);height:42px}
 #send{height:48px;border-radius:10px;font-size:14px;min-width:113px;gap:9px}

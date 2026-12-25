@@ -1,4 +1,4 @@
-"""Validate POST templates and render UTF-8 request bodies."""
+"""Validate HTTP body templates and render UTF-8 request bodies."""
 
 import json
 import re

@@ -6,8 +6,8 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from .capture import CaptureError, extract
-from .http_client import get, post
-from .models import StorageError, TransportError, ValidationError
+from .http_client import get, send
+from .models import BODY_METHODS, StorageError, TransportError, ValidationError
 from .projects import select_project
 from .requests import Request, prepare, save_request
 from .store import Store
@@ -55,7 +55,7 @@ def _run(args: Arguments, store: Store) -> None:
     if request.payload is None:
         response = get(url, timeout=args.timeout, headers=resolved_headers)
     else:
-        response = post(url, request.payload, timeout=args.timeout, headers=resolved_headers)
+        response = send(request.method, url, request.payload, timeout=args.timeout, headers=resolved_headers)
     print(f"HTTP {response.status}", file=sys.stderr)
     _ = sys.stdout.buffer.write(response.body_bytes)
     if 200 <= response.status < 300 and (headers or paths):
@@ -81,7 +81,7 @@ def main() -> None:
     gui = commands.add_parser("gui", allow_abbrev=False, help="Open the local browser interface")
     _ = gui.add_argument("--no-browser", action="store_true", help="Print the local URL without opening it")
     _ = gui.add_argument("--port", type=int, default=0, help="Local port (default: automatically selected)")
-    run = commands.add_parser("run", allow_abbrev=False, help="Send or preview a GET or POST request")
+    run = commands.add_parser("run", allow_abbrev=False, help="Send or preview an HTTP request")
     source = run.add_mutually_exclusive_group(required=True)
     _ = source.add_argument("url", metavar="URL", nargs="?")
     _ = source.add_argument("--saved", metavar="NAME", help="Use a saved template")
@@ -116,12 +116,12 @@ def main() -> None:
         )
     for command in (run, save):
         _ = command.add_argument(
-            "-X", "--method", type=str.upper, choices=("GET", "POST"),
-            help="HTTP method (default GET, or POST with a body)",
+            "-X", "--method", type=str.upper, choices=("GET", *BODY_METHODS),
+            help="HTTP method (defaults to saved method, GET or POST with a body)",
         )
         bodies = command.add_mutually_exclusive_group()
-        _ = bodies.add_argument("-d", "--data", metavar="TEXT", help="POST UTF-8 text with {variables}")
-        _ = bodies.add_argument("--json", metavar="JSON", help="POST JSON with {variables} in string values")
+        _ = bodies.add_argument("-d", "--data", metavar="TEXT", help="Send UTF-8 text with {variables}")
+        _ = bodies.add_argument("--json", metavar="JSON", help="Send JSON with {variables} in string values")
         _ = command.add_argument(
             "--capture-header", action="append", default=[], metavar="KEY=HEADER",
             help="Store the first matching response header after a 2xx response (repeatable)",

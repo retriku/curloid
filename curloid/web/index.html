@@ -56,12 +56,14 @@
 <h1 id="title">Untitled request</h1>
 <span id="dirty" hidden>Edited</span>
 <div class="spacer"></div>
-<button id="remove" class="icon danger" aria-label="Delete request" data-icon="trash" hidden></button>
+<button id="remove" class="icon danger" aria-label="Remove saved request" title="Remove saved request from this project" data-icon="trash" hidden></button>
 <button id="saveBtn" data-icon="save">Save</button>
 </div>
 <div class="toolbar">
 <div class="address">
-<select id="method" aria-label="Method"><option>GET</option><option>POST</option><option>WS</option></select>
+<select id="method" aria-label="Method">
+<option>GET</option><option>POST</option><option>PUT</option><option>PATCH</option><option>DELETE</option><option>WS</option>
+</select>
 <input type="text" id="url" aria-label="Request URL" placeholder="Enter a URL or {baseUrl}/users" spellcheck="false" autocomplete="off">
 <button class="icon" data-icon="eye" id="preview" title="Preview resolved URL without sending" aria-label="Preview URL"></button>
 </div>

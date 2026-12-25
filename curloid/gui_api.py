@@ -8,8 +8,8 @@ from typing import cast
 from weakref import WeakKeyDictionary
 
 from .capture import extract
-from .http_client import get, post, validate_timeout
-from .models import CurloidError, ValidationError
+from .http_client import get, send, validate_timeout
+from .models import BODY_METHODS, CurloidError, ValidationError
 from .projects import DEFAULT_PROJECT, Projects, project_id
 from .requests import Request, prepare, save_request
 from .store import Store
@@ -38,10 +38,10 @@ def _environment(data: Data) -> str | None:
 def _request(data: Data) -> Request:
     method = _text(data, "method", "GET")
     kind = _text(data, "bodyType", "none")
-    if method not in ("GET", "POST", "WS") or kind not in ("none", "text", "json"):
+    if method not in ("GET", "WS", *BODY_METHODS) or kind not in ("none", "text", "json"):
         raise ValidationError("Unsupported method or body type")
-    if method != "POST" and kind != "none":
-        raise ValidationError("Only POST requests support a body")
+    if method not in BODY_METHODS and kind != "none":
+        raise ValidationError(f"{method} cannot include a request body")
     timeout = data.get("timeout", 10)
     if not isinstance(timeout, (float, int)) or isinstance(timeout, bool):
         raise ValidationError("Expected a numeric timeout")
@@ -73,7 +73,8 @@ def _run(action: str, request: Request, store: Store) -> Data:
     if prepared.payload is None:
         response = get(prepared.url, timeout=request.timeout, headers=prepared.headers)
     else:
-        response = post(prepared.url, prepared.payload, timeout=request.timeout, headers=prepared.headers)
+        response = send(prepared.method, prepared.url, prepared.payload,
+                        timeout=request.timeout, headers=prepared.headers)
     elapsed = (perf_counter() - start) * 1000
     result: Data = {
         "status": response.status, "headers": response.headers,
@@ -113,7 +114,7 @@ def _state(store: Store, project: str | None, projects: Projects | None) -> Data
         "projectId": store.project_id,
         "requests": names, "environments": store.environments(),
         "messages": store.message_names(),
-        "methods": {n: "GET" if store.load_http(n)[4] is None else "POST" for n in names},
+        "methods": {n: body.method if (body := store.load_http(n)[4]) else "GET" for n in names},
     }
 
 
@@ -215,7 +216,7 @@ def _dispatch(action: str, data: Data, store: Store) -> Data:
         if body is not None and body.template is not None:
             kind = "json" if body.is_json else "text"
         return {
-            "name": name, "url": url, "method": "POST" if body is not None else "GET",
+            "name": name, "url": url, "method": body.method if body else "GET",
             "headers": headers, "captureHeaders": captures, "captureJson": paths,
             "bodyType": kind, "body": body.template if body and body.template else "",
         }

@@ -7,7 +7,7 @@ from http.client import HTTPConnection, HTTPException, HTTPSConnection
 from urllib.parse import quote, urlsplit
 
 from .headers import validate_resolved_headers
-from .models import Response, TransportError, ValidationError
+from .models import BODY_METHODS, Response, TransportError, ValidationError
 from .templates import validate
 
 
@@ -20,18 +20,27 @@ def get(
     url: str, timeout: float = 10, *, headers: dict[str, str] | None = None
 ) -> Response:
     """Perform one GET with a per-operation timeout, without following redirects."""
-    return _request(url, None, timeout, headers)
+    return _request("GET", url, None, timeout, headers)
 
 
 def post(
     url: str, body: bytes, timeout: float = 10, *, headers: dict[str, str] | None = None
 ) -> Response:
     """Perform a single POST, including an explicitly empty body."""
-    return _request(url, body, timeout, headers)
+    return send("POST", url, body, timeout, headers=headers)
+
+
+def send(
+    method: str, url: str, body: bytes, timeout: float = 10, *, headers: dict[str, str] | None = None
+) -> Response:
+    """Send one non-GET request, with no redirects or automatic retries."""
+    if method not in BODY_METHODS:
+        raise ValidationError("Unsupported HTTP method")
+    return _request(method, url, body, timeout, headers)
 
 
 def _request(
-    url: str, body: bytes | None, timeout: float, headers: dict[str, str] | None
+    method: str, url: str, body: bytes | None, timeout: float, headers: dict[str, str] | None
 ) -> Response:
     validate(url)
     if "{" in url:
@@ -58,9 +67,9 @@ def _request(
     try:
         with closing(connection_type(host, port, timeout=timeout)) as conn:
             if body is None:
-                conn.request("GET", target, headers=fields)
+                conn.request(method, target, headers=fields)
             else:
-                conn.request("POST", target, body=body, headers=fields)
+                conn.request(method, target, body=body, headers=fields)
             with conn.getresponse() as response:
                 return Response(response.status, response.read(), tuple(response.getheaders()))
     except TimeoutError:

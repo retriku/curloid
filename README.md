@@ -1,6 +1,6 @@
 # Curloid
 
-Curloid is a Python tool with a [local browser interface](#browser-interface) and a CLI for HTTP GET requests, [POST requests](#send-a-post-request) and [live WebSocket sessions](#live-websocket-sessions). Put variables in a URL once, then change their values at the command line. Curloid encodes path and query values so a slash in a user ID stays inside one path segment and an ampersand in a search term stays inside one query value.
+Curloid is a Python tool with a [local browser interface](#browser-interface) and a CLI for HTTP GET, [POST](#send-a-post-request), [PUT, PATCH and DELETE](#send-put-patch-and-delete-requests) requests and [live WebSocket sessions](#live-websocket-sessions). Put variables in a URL once, then change their values at the command line. Curloid encodes path and query values so a slash in a user ID stays inside one path segment and an ampersand in a search term stays inside one query value.
 
 ## Quickstart
 
@@ -88,7 +88,7 @@ Curloid opens your browser and prints a private loopback URL. Keep the terminal 
 
 1. Choose **Manage variables**. Set a global `baseUrl` or create an environment and set it there. Try `https://example.com` for a preview.
 2. Enter `{baseUrl}/users` and click the eye to preview the resolved URL. **Variables** supplies temporary overrides. **Headers** accepts values such as `Bearer {token}` for `Authorization`.
-3. Choose **GET** or **POST**. For POST, choose JSON, text or no body under **Body**. **Capture** stores a response header or JSONPath such as `$.token` in the active scope on success.
+3. Choose **GET**, **POST**, **PUT**, **PATCH** or **DELETE**. For every method except GET, choose JSON, text or no body under **Body**. **Capture** stores a response header or JSONPath such as `$.token` in the active scope on success.
 4. Click **Send** (Ctrl/Cmd+Enter) to contact the server. Inspect the status, time, size, body, raw text and response headers. **Save** (Ctrl/Cmd+S) adds an HTTP template to the searchable sidebar. The CLI and GUI share saved data. Reload the page after CLI changes.
 5. For [WebSockets](#live-websocket-sessions), install the optional package in the Python environment running the GUI. Select **WS**, enter a WebSocket URL and click **Connect**. Use **+** beside **Messages** to save text or JSON. Select a message or type one, click **Send**, and watch incoming messages until you disconnect. Binary frames appear as base64.
 
@@ -226,6 +226,21 @@ The preview validates the body and prints only the URL. Remove `--dry-run` to se
 - `--data` substitutes variables directly and defaults to `text/plain; charset=utf-8`. An explicit `-H 'Content-Type: ...'` overrides either default. Curloid does not form-encode text.
 - A body supplied to `run --saved` replaces the saved body for that run only. `--method GET` skips the saved body. Combining an explicit GET with a body flag is an error. Existing requests without a method or body use GET.
 - Saved body templates persist in plaintext. Keep secrets out of literal bodies and shell history. Curloid sends the request once and does not follow redirects.
+
+## Send PUT, PATCH and DELETE requests
+
+Use the method dropdown beside the URL or pass `-X` (also `--method`) to `run` or `save`. These examples preview the request without contacting a server. Replace the URL and remove `--dry-run` when you intend to send it.
+
+```sh
+python3 -m curloid run -X PUT 'https://api.example.com/users/42' --json '{"name":"Ada","active":true}' --dry-run
+python3 -m curloid save rename 'https://api.example.com/users/{id}' -X PATCH --json '{"name":"{name}"}'
+python3 -m curloid run --saved rename --var id=42 --var name=Grace --dry-run
+python3 -m curloid run -X DELETE 'https://api.example.com/users/42' --dry-run
+```
+
+All three methods support headers, variables, response captures and optional text or JSON bodies. Leave DELETE bodyless unless the API requires a payload. Sending HTTP DELETE contacts the server. The trash button and `curloid delete NAME` only remove a saved template locally.
+
+A body override on a saved PUT, PATCH or DELETE keeps its method. Switching to a different method with `-X` skips the old body. Supply a new body explicitly if needed. These overrides leave the saved request unchanged. Upgrade Curloid on each machine before using the new methods in shared projects.
 
 ## Save and reuse a request
 

@@ -13,6 +13,7 @@ from email.message import Message
 from functools import cached_property
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
+from typing import final
 from unittest.mock import patch
 
 from tests._typing import override
@@ -22,20 +23,25 @@ class RecordingServer(HTTPServer):
         super().__init__(("127.0.0.1", 0), RecordingHandler)
         self.received: list[Message] = []
         self.bodies: list[bytes] = []
+        self.methods: list[str] = []
         self.hosts: list[str] = []
         self.targets: list[str] = []
 
 
+@final
 class RecordingHandler(BaseHTTPRequestHandler):
     def do_POST(self):
         assert isinstance(self.server, RecordingServer)
         self.server.targets.append(self.path)
         self.server.received.append(self.headers)
+        self.server.methods.append(self.command)
         self.server.bodies.append(self.rfile.read(int(self.headers["Content-Length"])))
         self.send_response(201)
         self.send_header("X-Request-ID", "created")
         self.end_headers()
         _ = self.wfile.write(b'{"id":42}')
+
+    do_PUT = do_PATCH = do_DELETE = do_POST
 
     def do_GET(self):
         assert isinstance(self.server, RecordingServer)
@@ -120,6 +126,29 @@ class WorkflowTest(unittest.TestCase):
         self.assertEqual(self.server.received[-1].get_all("Content-Type"), ["application/custom"])
         _ = self.cli(*run)
         self.assertEqual(json.loads(self.server.bodies[-1]), {"name": "雪", "team": "a/b"})
+
+    def test_saved_methods_and_one_time_overrides(self):
+        for method in ("PUT", "PATCH", "DELETE"):
+            with self.subTest(method=method):
+                _ = self.cli("save", method, self.base + "/{id}", "-X", method.lower(),
+                             "--json", '{"name":"{name}"}', "--capture-header", "ref=X-Request-ID")
+                run = ("run", "--saved", method, "--var", "id=42")
+                count = len(self.server.methods)
+                _ = self.cli(*run, "--var", "name=Ada", "--dry-run")
+                _ = self.cli(*run, "--json", "invalid", status=2)
+                self.assertEqual(len(self.server.methods), count)
+                _ = self.cli(*run, "--data", "new")
+                _ = self.cli(*run, "--method", "POST")
+                _ = self.cli(*run, "--var", "name=Ada")
+                self.assertEqual(self.server.methods[-3:], [method, "POST", method])
+                self.assertEqual(self.server.bodies[-3:], [b"new", b"", b'{"name":"Ada"}'])
+                self.assertEqual(self.server.received[-1]["Content-Type"], "application/json")
+                preview = self.cli("run", self.base + "/{ref}", "--dry-run")
+                self.assertEqual(preview.stdout.decode().strip(), self.base + "/created")
+        _ = self.cli("run", self.base, "-X", "DELETE")
+        self.assertEqual(self.server.methods[-1], "DELETE")
+        self.assertEqual(self.server.bodies[-1], b"")
+        self.assertIsNone(self.server.received[-1].get("Content-Type"))
 
     def test_post_selection_and_validation(self):
         for flags in (("-X", "GET", "-d", "x"), ("--json", "{"), ("--json", "{}", "-d", "x"),

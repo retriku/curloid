@@ -2,13 +2,16 @@
 
 from dataclasses import dataclass
 
+BODY_METHODS = ("POST", "PUT", "PATCH", "DELETE")
+
 
 @dataclass(frozen=True)
 class PostBody:
-    """An explicit POST, optionally carrying a text or JSON template."""
+    """A non-GET HTTP method, optionally carrying a text or JSON template."""
 
     template: str | None = None
     is_json: bool = False
+    method: str = "POST"
 
 
 @dataclass(frozen=True)

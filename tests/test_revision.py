@@ -123,7 +123,7 @@ class RevisionTest(unittest.TestCase):
             {**files, "../escape": raw}, {**files, "requests/copy.json": raw},
             {**files, key: raw.replace('"item"', '"item", "name": "item"')},
             {**files, key: raw.replace('"item"', '"\\ud800"')},
-            {**files, key: raw.replace('"GET"', '"DELETE"')},
+            {**files, key: raw.replace('"GET"', '"TRACE"')},
             {**files, key: raw.replace('"none"', '"json"')},
             {**files, key: raw.replace("https://", "file://")},
             {**files, key: raw.replace('"headers": []', '"headers": [false]')},

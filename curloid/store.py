@@ -6,8 +6,14 @@ from contextlib import closing, contextmanager
 from pathlib import Path
 from typing import cast
 
-from .models import PostBody, StorageError, ValidationError
+from .models import BODY_METHODS, PostBody, StorageError, ValidationError
 from .templates import validate_key
+
+# Extend the existing post, post_data and post_json rules without a migration.
+_METHOD_RULES = {
+    method.lower() + suffix: (method, suffix)
+    for method in BODY_METHODS for suffix in ("", "_data", "_json")
+}
 
 
 def _check_name(name: str) -> None:
@@ -90,6 +96,8 @@ class Store:
     ) -> None:
         """Save the original template, overwriting only with explicit consent."""
         _check_name(name)
+        if post_body is not None and post_body.method not in BODY_METHODS:
+            raise StorageError("Unsupported HTTP method")
         conflict = "DO UPDATE SET template = excluded.template" if replace else "DO NOTHING"
         with self._connect() as db:
             cursor = db.execute(
@@ -109,9 +117,9 @@ class Store:
             if _has_rules_table(db):
                 _ = db.execute("DELETE FROM capture_rules WHERE request = ?", (name,))
                 if post_body is not None:
-                    kind = "post_json" if post_body.is_json else "post_data"
-                    if post_body.template is None:
-                        kind = "post"
+                    kind = post_body.method.lower()
+                    if post_body.template is not None:
+                        kind += "_json" if post_body.is_json else "_data"
                     _ = db.execute(
                         "INSERT INTO capture_rules VALUES (?, ?, ?)",
                         (name, kind, post_body.template or ""),
@@ -137,7 +145,7 @@ class Store:
     def load_http(
         self, name: str,
     ) -> tuple[str, list[str], list[str], list[str], PostBody | None]:
-        """Read a request in one snapshot. A missing POST rule means a legacy GET."""
+        """Read a request in one snapshot. A missing method rule means a legacy GET."""
         _check_name(name)
         with self._connect() as db:
             if not db.in_transaction:
@@ -159,8 +167,11 @@ class Store:
             for kind, value in cast(Iterable[tuple[str, str]], rows):
                 if kind in groups:
                     groups[kind].append(value)
-                elif kind in ("post", "post_data", "post_json"):
-                    body = PostBody(None if kind == "post" else value, kind == "post_json")
+                elif kind in _METHOD_RULES and body is None:
+                    method, suffix = _METHOD_RULES[kind]
+                    body = PostBody(value if suffix else None, is_json=suffix == "_json", method=method)
+                else:
+                    raise StorageError("Unknown or conflicting saved request rule")
             return templates[0], headers, paths, outgoing, body
 
     def names(self) -> list[str]:

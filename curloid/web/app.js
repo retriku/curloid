@@ -576,10 +576,29 @@ one(".editor").oninput = event => changed(event.target.closest(".page").id);
 $("url").oninput = () => changed("url");
 $("bodyType").onchange = () => { $("payload").hidden = $("bodyType").value === "none"; };
 
+// Keep a draft per method within this editor. Switching from PUT to DELETE
+// must never silently attach the PUT payload to the DELETE request.
+const bodyMethods = new Set(["POST", "PUT", "PATCH", "DELETE"]);
+const bodyDrafts = new Map();
+let activeMethod = "GET";
+
+function switchBody(item) {
+  if (item) bodyDrafts.clear();
+  else if (bodyMethods.has(activeMethod)) {
+    bodyDrafts.set(activeMethod, {bodyType: $("bodyType").value, body: $("payload").value});
+  }
+  activeMethod = $("method").value;
+  const draft = item || bodyDrafts.get(activeMethod);
+  $("bodyType").value = draft?.bodyType || "none";
+  $("payload").value = draft?.body || "";
+  $("bodyType").onchange();
+}
+
 function fields(saving = false) {
   const method = $("method").value;
+  const bodyType = bodyMethods.has(method) ? $("bodyType").value : "none";
   const result = {url: $("url").value.trim(), method, headers: [], vars: [], captureHeaders: [], captureJson: [],
-    bodyType: method === "POST" ? $("bodyType").value : "none", body: $("payload").value};
+    bodyType, body: bodyType === "none" ? "" : $("payload").value};
   if (!saving) {
     result.env = $("env").value || null;
     result.timeout = Number($("timeout").value);
@@ -609,7 +628,7 @@ function controls() {
   $("url").placeholder = ws ? "Enter a ws:// or wss:// URL" : "Enter a URL or {baseUrl}/users";
   $("saveBtn").hidden = ws;
   $("remove").hidden = ws || !current;
-  tab("body").hidden = method !== "POST";
+  tab("body").hidden = !bodyMethods.has(method);
   tab("capture").hidden = ws;
   if (one("#tabs .active").hidden) selectTab("headers");
   const label = session ? "Disconnect" : ws ? "Connect" : "Send";
@@ -625,8 +644,9 @@ function controls() {
 
 $("method").onchange = () => {
   changed("method");
+  switchBody();
   controls();
-  selectTab($("method").value === "POST" ? "body" : "headers");
+  selectTab(bodyMethods.has($("method").value) ? "body" : "headers");
   resetResult();
 };
 
@@ -644,9 +664,7 @@ async function edit(name = "") {
   const item = name ? await api("load", {name}) : {};
   $("method").value = item.method || "GET";
   $("url").value = item.url || "";
-  $("bodyType").value = item.bodyType || "none";
-  $("bodyType").onchange();
-  $("payload").value = item.body || "";
+  switchBody(item);
   $("timeout").value = 10;
   editor("headers", (item.headers || []).map(spec => [spec]));
   editor("vars");
@@ -671,6 +689,7 @@ $("saveBtn").onclick = guard(() => {
     const replace = library.requests.includes(target);
     if (replace && !confirm("Replace saved request " + target + "?")) return;
     await api("save", {...request, name: target, replace});
+    switchBody(request);
     closeDialog();
     await refresh();
     title(target);
@@ -683,7 +702,7 @@ $("saveBtn").onclick = guard(() => {
 });
 
 $("remove").onclick = guard(async () => {
-  if (!confirm("Delete " + current + " and discard any edits?")) return;
+  if (!confirm("Remove saved request “" + current + "” from this project and discard any edits? No HTTP request will be sent.")) return;
   await api("delete", {name: current});
   $("dirty").hidden = true;
   await edit();

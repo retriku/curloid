@@ -10,7 +10,7 @@ from urllib.parse import unquote_plus
 from .body import body_keys
 from .capture import validate_captures
 from .headers import parse_headers
-from .models import PostBody, ValidationError
+from .models import BODY_METHODS, PostBody, ValidationError
 from .store import Store
 from .templates import validate as validate_url
 
@@ -64,18 +64,18 @@ def _strings(record: _Record, key: str) -> list[str]:
     return items
 
 
-def _post(record: _Record) -> PostBody | None:
+def _request_body(record: _Record) -> PostBody | None:
     method = _text(record, "method")
     kind = _text(record, "bodyType")
     body = _text(record, "body")
     if kind == "none" and not body:
         if method == "GET":
             return None
-        if method == "POST":
-            return PostBody()
-    elif kind in ("text", "json") and method == "POST":
+        if method in BODY_METHODS:
+            return PostBody(method=method)
+    elif kind in ("text", "json") and method in BODY_METHODS:
         _ = body_keys(body, is_json=kind == "json")
-        return PostBody(body, is_json=kind == "json")
+        return PostBody(body, is_json=kind == "json", method=method)
     raise ValidationError("Invalid shared request method or body")
 
 
@@ -85,7 +85,7 @@ def _check_request(record: _Record) -> None:
     url = _text(record, "url")
     validate_url(url)
     validate_captures(_strings(record, "captureHeaders"), _strings(record, "captureJson"))
-    _ = _post(record)
+    _ = _request_body(record)
     headers = parse_headers(_strings(record, "headers"))
     for name, value in headers.items():
         if _SECRET.search(name) and value and not re.fullmatch(
@@ -164,7 +164,7 @@ def export(db: sqlite3.Connection) -> Files:
         if body is not None and body.template is not None:
             kind = "json" if body.is_json else "text"
         files[_path("requests", name)] = _encode({
-            "name": name, "url": url, "method": "POST" if body is not None else "GET",
+            "name": name, "url": url, "method": body.method if body is not None else "GET",
             "headers": headers, "captureHeaders": captures, "captureJson": paths,
             "bodyType": kind, "body": (body.template or "") if body else "",
         })
@@ -198,7 +198,7 @@ def apply(db: sqlite3.Connection, files: Files) -> None:
         store.save(
             _text(request, "name"), _text(request, "url"),
             headers=_strings(request, "captureHeaders"), paths=_strings(request, "captureJson"),
-            request_headers=_strings(request, "headers"), post_body=_post(request),
+            request_headers=_strings(request, "headers"), post_body=_request_body(request),
         )
     for name in store.message_names():
         store.delete_message(name)

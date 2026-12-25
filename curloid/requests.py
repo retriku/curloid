@@ -6,7 +6,7 @@ from .body import body_keys, resolve_body
 from .capture import validate_captures
 from .headers import header_keys, parse_headers, resolve_headers
 from .http_client import validate_timeout
-from .models import PostBody, ValidationError
+from .models import BODY_METHODS, PostBody, ValidationError
 from .store import Store
 from .templates import placeholders, resolve, validate
 
@@ -28,6 +28,7 @@ class Request:
 
 @dataclass
 class Prepared:
+    method: str
     url: str
     headers: dict[str, str]
     payload: bytes | None
@@ -40,13 +41,17 @@ def _select_body(args: Request, saved: PostBody | None = None) -> PostBody | Non
         if args.data is not None or args.json is not None:
             raise ValidationError("GET cannot include a request body")
         return None
+    method = args.method or (saved.method if saved else "POST")
+    if method not in BODY_METHODS:
+        raise ValidationError("Unsupported HTTP method")
     if args.json is not None:
-        return PostBody(args.json, is_json=True)
+        return PostBody(args.json, is_json=True, method=method)
     if args.data is not None:
-        return PostBody(args.data)
-    if saved is not None:
+        return PostBody(args.data, method=method)
+    # A different verb must not silently forward the previous verb's payload.
+    if saved is not None and saved.method == method:
         return saved
-    return PostBody() if args.method == "POST" else None
+    return PostBody(method=method) if args.method else None
 
 
 def save_request(args: Request, store: Store, name: str, replace: bool) -> None:
@@ -91,7 +96,7 @@ def prepare(args: Request, store: Store, *, websocket: bool = False) -> Prepared
             if name.lower() in ("connection", "upgrade") or name.lower().startswith("sec-websocket-"):
                 raise ValidationError("WebSocket handshake headers are managed automatically")
     url_keys = placeholders(template, websocket=websocket)
-    body = _select_body(args, saved_body)
+    body = None if websocket else _select_body(args, saved_body)
     other_keys = header_keys(outgoing)
     if body is not None and body.template is not None:
         other_keys.update(body_keys(body.template, is_json=body.is_json))
@@ -110,4 +115,5 @@ def prepare(args: Request, store: Store, *, websocket: bool = False) -> Prepared
             resolved_headers["Content-Type"] = (
                 "application/json" if body.is_json else "text/plain; charset=utf-8"
             )
-    return Prepared(url, resolved_headers, payload if body is not None else None, headers, paths)
+    method = "WS" if websocket else ("GET" if body is None else body.method)
+    return Prepared(method, url, resolved_headers, payload if body is not None else None, headers, paths)

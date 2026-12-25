@@ -163,12 +163,12 @@ def main() -> None:
         if action in ("share", "join"):
             _ = command.add_argument("remote", help="SSH or HTTPS URL, or absolute bare repository path")
         if action in ("push", "share"):
-            _ = command.add_argument("-m", "--message", help="Commit message")
+            _ = command.add_argument("-m", "--message", default="", help="Commit message")
         if action in ("push", "pull"):
-            _ = command.add_argument("--resolve", choices=["local" if action == "push" else "remote"],
+            _ = command.add_argument("--resolve", default="", choices=["local" if action == "push" else "remote"],
                                      help="Choose one entire project version on conflict")
         if action not in ("status", "history", "diff"):
-            _ = command.add_argument("--confirm", metavar="TOKEN", help="Apply a reviewed preview")
+            _ = command.add_argument("--confirm", default="", metavar="TOKEN", help="Apply a reviewed preview")
 
     args = parser.parse_args(namespace=Arguments())
     try:

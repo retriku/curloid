@@ -2,6 +2,7 @@
 
 import os
 import shutil
+import sys
 from pathlib import Path
 import subprocess
 from tempfile import TemporaryDirectory
@@ -39,6 +40,18 @@ class SharingTests(unittest.TestCase):
         approve(a, "share", remote=remote)
         approve(b, "join", remote=remote)
         return a, b, remote
+
+    def test_cli_default_message(self) -> None:
+        a, _, remote = self.projects()
+        env = dict(os.environ, HOME=str(a.path.parent), USERPROFILE=str(a.path.parent))
+        command = [sys.executable, "-m", "curloid", "--project", "fresh"]
+        join = [*command, "git", "join", remote]
+        token = subprocess.check_output(join, env=env, text=True).split("--confirm ")[1].strip()
+        _ = subprocess.check_output([*join, "--confirm", token], env=env)
+        _ = subprocess.check_output([*command, "message", "save", "ping", "hello"], env=env)
+        preview = subprocess.check_output([*command, "git", "push"], env=env, text=True)
+        self.assertIn("Commit: Update Curloid project", preview)
+        self.assertIn("--confirm ", preview)
 
     def test_roundtrip(self) -> None:
         a, b, remote = self.projects()

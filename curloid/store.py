@@ -30,6 +30,23 @@ class Store:
     def __init__(self, path: str | Path, *, project_id: str | None = None) -> None:
         self.path: Path = Path(path)
         self.project_id: str | None = project_id
+        self._bound: sqlite3.Connection | None = None
+
+    @classmethod
+    def bind(cls, db: sqlite3.Connection) -> "Store":
+        """Use the caller's open transaction for a multi-record import or export."""
+        path = cast(str, db.execute("PRAGMA database_list").fetchone()[2])
+        store = cls(path or ":memory:")
+        store._bound = db
+        return store
+
+    @contextmanager
+    def transaction(self) -> Generator[sqlite3.Connection, None, None]:
+        """Hold the project write lock until all related changes succeed."""
+        with self._connect() as db:
+            if not db.in_transaction:
+                _ = db.execute("BEGIN IMMEDIATE")
+            yield db
 
     def _verify_project(self, db: sqlite3.Connection) -> None:
         if self.project_id is not None and not db.execute(
@@ -39,6 +56,11 @@ class Store:
 
     @contextmanager
     def _connect(self) -> Generator[sqlite3.Connection, None, None]:
+        if self._bound is not None:
+            if not self._bound.in_transaction:
+                raise StorageError("Expected an open project transaction")
+            yield self._bound
+            return
         try:
             if self.project_id is None:
                 self.path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
@@ -263,6 +285,11 @@ class Store:
         """Read a consistent snapshot without creating or migrating a database."""
         if env is not None:
             _check_env(env)
+        if self._bound is not None:
+            values = self.variables()
+            if env is not None:
+                values.update(self.variables(env))
+            return values
         try:
             if self.project_id is not None or self.path.exists():
                 uri = self.path.absolute().as_uri() + "?mode=ro"

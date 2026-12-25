@@ -29,6 +29,10 @@ class Arguments(Request):
     replace: bool = False
     port: int = 0
     no_browser: bool = False
+    remote: str = ""
+    message: str = ""
+    resolve: str = ""
+    confirm: str = ""
 
 
 def _run(args: Arguments, store: Store) -> None:
@@ -146,11 +150,36 @@ def main() -> None:
         elif action == "unset":
             _ = command.add_argument("key", metavar="KEY")
 
+    git = commands.add_parser("git", allow_abbrev=False, help="Share saved templates on Git main")
+    actions = git.add_subparsers(dest="action", required=True)
+    for action, help_text in (
+        ("share", "Publish to an empty repository"), ("join", "Import into an empty project"),
+        ("status", "Check for changes"), ("history", "List recent commits"),
+        ("diff", "Compare local files to main"), ("push", "Commit and push local changes"),
+        ("pull", "Apply changes from main"), ("unlink", "Disconnect without deleting data"),
+        ("restore", "Recover the last local conflict backup"),
+    ):
+        command = actions.add_parser(action, help=help_text, allow_abbrev=False)
+        if action in ("share", "join"):
+            _ = command.add_argument("remote", help="SSH or HTTPS URL, or absolute bare repository path")
+        if action in ("push", "share"):
+            _ = command.add_argument("-m", "--message", help="Commit message")
+        if action in ("push", "pull"):
+            _ = command.add_argument("--resolve", choices=["local" if action == "push" else "remote"],
+                                     help="Choose one entire project version on conflict")
+        if action not in ("status", "history", "diff"):
+            _ = command.add_argument("--confirm", metavar="TOKEN", help="Apply a reviewed preview")
+
     args = parser.parse_args(namespace=Arguments())
     try:
         project, database = select_project(args.project, args.db)
         store = Store(database)
-        if args.command == "save":
+        if args.command == "git":
+            from .sharing import run_cli
+            if project is None:
+                raise ValidationError("Git sharing requires a named project")
+            run_cli(store, args.action, args.remote, args.message, args.confirm, args.resolve)
+        elif args.command == "save":
             save_request(args, store, args.name, args.replace)
         elif args.command == "gui":
             from .gui import launch

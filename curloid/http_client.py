@@ -66,7 +66,10 @@ def _request(
     target = quote(target, safe="/?:@!$&'()*+,;=%[]")
     try:
         with closing(connection_type(host, port, timeout=timeout)) as conn:
-            conn.request(method, target, body=body, headers=fields)
+            if body is None:
+                conn.request(method, target, headers=fields)
+            else:
+                conn.request(method, target, body=body, headers=fields)
             with conn.getresponse() as response:
                 return Response(response.status, response.read(), tuple(response.getheaders()))
     except TimeoutError:

@@ -19,6 +19,7 @@ class Response:
     status: int
     body_bytes: bytes
     headers: tuple[tuple[str, str], ...] = ()
+    compressed_size: int | None = None
 
 
 class CurloidError(Exception):

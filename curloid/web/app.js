@@ -726,7 +726,10 @@ function resetResult() {
 
 function showResponse(result) {
   status("HTTP " + result.status, result.status >= 400);
-  $("stats").textContent = result.elapsed_ms + " ms · " + result.size + " B";
+  const bytes = size => size.toLocaleString() + " B";
+  const sizes = result.compressed_size == null ? bytes(result.size)
+    : bytes(result.compressed_size) + " compressed · " + bytes(result.size) + " uncompressed";
+  $("stats").textContent = result.elapsed_ms + " ms · " + sizes;
   if (result.capture_error) notice("Capture failed. " + result.capture_error, true);
   $("responseTabs").hidden = $("output").hidden = $("copyBtn").hidden = false;
   const views = {raw: result.body, pretty: result.body,

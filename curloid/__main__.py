@@ -57,6 +57,9 @@ def _run(args: Arguments, store: Store) -> None:
     else:
         response = send(request.method, url, request.payload, timeout=args.timeout, headers=resolved_headers)
     print(f"HTTP {response.status}", file=sys.stderr)
+    if response.compressed_size is not None:
+        print(f"{response.compressed_size} B compressed, {len(response.body_bytes)} B uncompressed",
+              file=sys.stderr)
     _ = sys.stdout.buffer.write(response.body_bytes)
     if 200 <= response.status < 300 and (headers or paths):
         store.set_vars(extract(response, headers, paths), args.env)

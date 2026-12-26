@@ -4,7 +4,7 @@ Curloid is a Python tool with a [local browser interface](#browser-interface) an
 
 ## Quickstart
 
-Use Python 3.11 or newer. HTTP commands and saved messages use only the standard library. Live WebSocket sessions require one optional package. Run these commands in a POSIX shell.
+Use Python 3.11 or newer. Basic HTTP commands and saved messages use only the standard library. Brotli response decoding is optional. Live WebSocket sessions require one optional package. Run these commands in a POSIX shell.
 
 ```sh
 git clone https://github.com/retriku/curloid.git
@@ -448,6 +448,20 @@ If the server returns the raw token in a response header, use `--capture-header 
 - A header on `run --saved` overrides the same saved name for that run, ignoring case. Duplicate names within a single command are rejected. Saving with `--replace` replaces all header templates and capture rules along with the URL.
 - Header values must be Latin-1 text without control characters. Curloid manages `Host`, `Content-Length` and `Transfer-Encoding`. A dry run validates headers and prints only the resolved URL.
 - Captures and literal saved headers are stored in plaintext. Keep tokens out of URLs and command arguments, use environment-specific values and verify the destination before sending. Use HTTPS for real tokens. Redirecting the session response to `/dev/null` keeps the response body out of the terminal.
+
+## Compressed HTTP responses
+
+For Brotli support, run these commands from the checkout and use the same environment for the CLI and GUI.
+
+```sh
+python3 -m venv .venv
+. .venv/bin/activate
+python -m pip install -r requirements-br.txt
+```
+
+With Brotli installed, Curloid sends `Accept-Encoding: gzip, br, deflate` by default. Otherwise it sends `gzip, deflate`. A saved or explicit header overrides the default. For example, use `-H 'Accept-Encoding: identity'` to request an uncompressed response.
+
+Curloid decodes responses such as `Content-Encoding: gzip` before display, CLI output and JSON capture. For compressed responses, the GUI and CLI show the compressed and uncompressed body sizes in bytes, excluding headers and transfer framing. The CLI writes these counts to stderr and keeps stdout for the decoded body. The GUI retains the original response headers. Decoding allows up to five layers and 64 MiB per decoded layer. Invalid or unsupported encodings stop the request without updating captures.
 
 ## Output and exit codes
 

@@ -6,6 +6,7 @@ from contextlib import closing
 from http.client import HTTPConnection, HTTPException, HTTPSConnection
 from urllib.parse import quote, urlsplit
 
+from .compression import accept_encoding, decode_response
 from .headers import validate_resolved_headers
 from .models import BODY_METHODS, Response, TransportError, ValidationError
 from .templates import validate
@@ -48,6 +49,8 @@ def _request(
     validate_timeout(timeout)
     fields = dict(headers or {})
     validate_resolved_headers(fields)
+    if not any(name.lower() == "accept-encoding" for name in fields):
+        fields["Accept-Encoding"] = accept_encoding()
 
     parts = urlsplit(url)
     host = parts.hostname
@@ -71,7 +74,8 @@ def _request(
             else:
                 conn.request(method, target, body=body, headers=fields)
             with conn.getresponse() as response:
-                return Response(response.status, response.read(), tuple(response.getheaders()))
+                metadata = tuple(response.getheaders())
+                return decode_response(response.status, response.read(), metadata)
     except TimeoutError:
         raise TransportError("Request timed out") from None
     except ssl.SSLError:

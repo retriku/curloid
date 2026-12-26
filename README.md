@@ -180,7 +180,17 @@ uv run curloid var set wsBase=wss://example.org --env dev
 uv run curloid ws '{wsBase}/events' --env dev -H 'Authorization: Bearer {token}' --dry-run
 ```
 
-Remove `--dry-run` to connect. URL and header variables use the same precedence as HTTP requests. The preview shows only the URL. Opening and closing the connection use a 10-second timeout by default, configurable with `--timeout`. The open session can stay idle. Connections are direct, verify TLS for `wss://` and reject redirects. Curloid manages `Connection`, `Upgrade` and `Sec-WebSocket-*` headers.
+Remove `--dry-run` to connect. URL and header variables use the same precedence as HTTP requests. The preview shows only the URL. Opening and closing the connection use a 10-second timeout by default, configurable with `--timeout`. The open session can stay idle. Connections are direct, verify TLS for `wss://` and reject redirects. Curloid manages `Connection`, `Upgrade` and all `Sec-WebSocket-*` headers except `Sec-WebSocket-Protocol`.
+
+### WebSocket subprotocols and automatic headers
+
+In the GUI select **WS** and open **Headers**. Enter `Sec-WebSocket-Protocol` in the name field and `graphql-transport-ws` in the value field. Click **Connect**. The response bar shows the negotiated protocol or **none**. Expand **Automatic WebSocket headers** to inspect the generated request headers for this connection.
+
+```sh
+uv run curloid ws 'wss://example.org/graphql' -H 'Sec-WebSocket-Protocol: graphql-transport-ws'
+```
+
+Replace the example URL with your endpoint. Type `/headers` during the CLI session to see the automatic headers and selected protocol on stderr. Custom headers such as Authorization are omitted. Use a single comma-separated header to offer multiple protocols in preference order. Variables work in the header value. For GraphQL, send `{"type":"connection_init"}` after negotiation and wait for `connection_ack` before subscribing.
 
 ## Send a GET request
 

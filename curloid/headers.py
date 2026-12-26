@@ -4,13 +4,13 @@ import re
 
 from .models import ValidationError
 
-_FIELD_NAME = re.compile(r"[!#$%&'*+.^_`|~0-9A-Za-z-]+")
+HTTP_TOKEN = re.compile(r"[!#$%&'*+.^_`|~0-9A-Za-z-]+")
 _PLACEHOLDER = re.compile(r"\{([A-Za-z_][A-Za-z_0-9-]*)\}")
 _RESERVED = {"host", "content-length", "transfer-encoding"}
 
 
 def _check_name(name: str, seen: set[str]) -> None:
-    if not _FIELD_NAME.fullmatch(name):
+    if not HTTP_TOKEN.fullmatch(name):
         raise ValidationError("Invalid request header name")
     normalized = name.lower()
     if normalized in _RESERVED:

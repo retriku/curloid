@@ -90,7 +90,7 @@ def main() -> None:
     _ = source.add_argument("--saved", metavar="NAME", help="Use a saved template")
     ws = commands.add_parser(
         "ws", allow_abbrev=False, help="Open a WebSocket session",
-        epilog="Type text, /send NAME, /list, /help or /quit. Incoming messages appear immediately.",
+        epilog="Type text, /send NAME, /list, /headers, /help or /quit. Incoming messages appear immediately.",
     )
     _ = ws.add_argument("url", metavar="URL", help="ws:// or wss:// URL template")
     for command in (run, ws):

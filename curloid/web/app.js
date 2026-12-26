@@ -596,6 +596,11 @@ function editor(id, entries = []) {
     return key;
   }
   $(id).replaceChildren();
+  if (id === "headers") {
+    const info = el("p", "For GraphQL, set Sec-WebSocket-Protocol to graphql-transport-ws. Automatic headers appear in Response after connecting.", "hint");
+    info.id = "wsHint";
+    $(id).append(info);
+  }
   if (hint) $(id).append(el("p", hint, "hint"));
   $(id).append(rows, button("Add " + label, () => add().focus(), "add", "plus"));
   if (!entries.length) add();
@@ -663,6 +668,7 @@ function controls() {
   $("method").className = method.toLowerCase();
   $("url").placeholder = ws ? "Enter a ws:// or wss:// URL" : "Enter a URL or {baseUrl}/users";
   $("saveBtn").hidden = ws;
+  if ($("wsHint")) $("wsHint").hidden = !ws;
   $("remove").hidden = ws || !current;
   tab("body").hidden = !bodyMethods.has(method);
   tab("capture").hidden = ws;
@@ -756,6 +762,9 @@ function resetResult() {
   $("stats").textContent = "";
   for (const id of ["stream", "output", "responseTabs", "copyBtn"]) $(id).hidden = true;
   for (const btn of $("responseTabs").children) btn.onclick = null;
+  $("wsHandshake").hidden = true;
+  $("wsHandshake").open = false;
+  $("wsHeaders").textContent = "";
   $("stream").replaceChildren();
   $("output").textContent = "";
 }
@@ -874,7 +883,11 @@ async function run(preview) {
     $("empty").hidden = true;
     if (request.method === "WS") {
       status("Connecting…");
-      session = (await api("ws_open", request)).session;
+      const opened = await api("ws_open", request);
+      session = opened.session;
+      $("wsHeaders").textContent = opened.automaticHeaders.map(([name, value]) => name + ": " + value).join("\n");
+      $("wsHandshake").hidden = false;
+      $("stats").textContent = "Subprotocol: " + (opened.subprotocol || "none");
       $("stream").hidden = false;
       status("Connected");
       receive(session);

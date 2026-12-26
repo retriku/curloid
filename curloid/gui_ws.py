@@ -11,6 +11,7 @@ from typing import Protocol
 
 from .models import TransportError, ValidationError
 from .store import Store
+from .ws_headers import automatic_headers, handshake
 
 
 class _Socket(Protocol):
@@ -57,8 +58,9 @@ class Sessions:
             raise TransportError("Run uv sync --locked and restart with uv run curloid gui to use WebSockets.") from None
         logger = logging.Logger("curloid.gui_ws")
         logger.disabled = True
+        extra, offered = handshake(headers)
         try:
-            socket = connect(url, additional_headers=headers, proxy=None, open_timeout=timeout,
+            socket = connect(url, additional_headers=extra, subprotocols=offered, proxy=None, open_timeout=timeout,
                              close_timeout=min(timeout, 2), logger=logger)
         except (OSError, ValueError, WebSocketException, EOFError, OverflowError):
             raise TransportError("WebSocket connection failed") from None
@@ -66,7 +68,9 @@ class Sessions:
         with self._lock:
             self._active[key] = _Session(socket, database)
             self._schedule()
-        return {"session": key}
+        sent = socket.request.headers.raw_items() if socket.request is not None else ()
+        return {"session": key, "automaticHeaders": automatic_headers(sent, extra),
+                "subprotocol": socket.subprotocol}
 
     def dispatch(self, data: dict[str, object], store: Store) -> dict[str, object]:
         key, action = data.get("session"), data.get("action")

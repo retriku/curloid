@@ -74,12 +74,14 @@ class SessionTest(unittest.TestCase):
 
         proc = self.start(collect)
         out, err = proc.communicate(
-            b'/help\n/list\n/send unknown\n/send sample\n  padded  \n{"a":  2}\n\n/quit\nignored\n',
+            b'/help\n/headers\n/list\n/send unknown\n/send sample\n  padded  \n{"a":  2}\n\n/quit\nignored\n',
             timeout=8,
         )
         self.assertEqual(proc.returncode, 0, err)
         self.assertEqual(out, b"")
         self.assertIn(b"/send", err)
+        self.assertIn(b"Sec-WebSocket-Version: 13", err)
+        self.assertNotIn(b"test-secret", err)
         self.assertIn(b"sample", err)
         self.assertIn(b"Unknown message", err)
         self.assertEqual(received, ['{"x": 1}', "  padded  ", '{"a":  2}', ""])

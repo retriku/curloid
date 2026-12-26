@@ -9,6 +9,7 @@ from .http_client import validate_timeout
 from .models import BODY_METHODS, PostBody, ValidationError
 from .store import Store
 from .templates import placeholders, resolve, validate
+from .ws_headers import protocols
 
 
 @dataclass
@@ -91,10 +92,6 @@ def prepare(args: Request, store: Store, *, websocket: bool = False) -> Prepared
         headers = saved_headers + headers
         paths = saved_paths + paths
     validate_captures(headers, paths)
-    if websocket:
-        for name in outgoing:
-            if name.lower() in ("connection", "upgrade") or name.lower().startswith("sec-websocket-"):
-                raise ValidationError("WebSocket handshake headers are managed automatically")
     url_keys = placeholders(template, websocket=websocket)
     body = None if websocket else _select_body(args, saved_body)
     other_keys = header_keys(outgoing)
@@ -108,6 +105,8 @@ def prepare(args: Request, store: Store, *, websocket: bool = False) -> Prepared
     url_values = {k: v for k, v in values.items() if k in url_keys or k not in other_keys}
     url = resolve(template, url_values, websocket=websocket)
     resolved_headers = resolve_headers(outgoing, values)
+    if websocket:
+        _ = protocols(resolved_headers)
     payload = b""
     if body is not None and body.template is not None:
         payload = resolve_body(body.template, values, is_json=body.is_json)

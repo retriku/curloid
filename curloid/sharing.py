@@ -132,7 +132,7 @@ def sync(store: Store, operation: str, *, remote: str = "", message: str = "",
         token = _digest(store.project_id, operation, target, base, repo.head, local, message, resolve)
         warnings = revision.warnings(after)
         if state == "conflict" and not outgoing:
-            warnings.append("Local edits will replace the previous conflict backup. Recover with python3 -m curloid --project NAME git restore.")
+            warnings.append("Local edits will replace the previous conflict backup. Recover with uv run curloid --project NAME git restore.")
         result.update(token=token, diff=_diff(before, after), warnings=warnings)
         if not confirm:
             return result

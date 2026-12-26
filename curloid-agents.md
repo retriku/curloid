@@ -13,7 +13,7 @@ Reusable instructions for the three agents that worked on [retriku/curloid](http
 | Review log | `work/curloid-review.md` outside the checkout |
 | Base branch | `main` |
 | Feature branch | `codex/curloid-N`, where N is the issue number |
-| Runtime | Python 3.11 or newer, standard library |
+| Runtime | Python 3.11 or newer, `uv sync --locked` |
 | Work unit | One original issue and one pull request per change |
 | Merge conditions | Reviewer clearance and end-user PASS on the same current PR head, with required GitHub checks passing |
 
@@ -27,7 +27,7 @@ You implement the assigned issue and correct findings on the same branch.
 
 1. Read the issue, dependencies, latest test comments and any existing PR. Resume an existing branch when present. For new work, fetch origin and branch from current `origin/main`.
 2. Implement the acceptance criteria. Expose relevant behavior through the public CLI and update usage examples when behavior changes.
-3. Add focused regression tests. Run `git diff --check` and `python3 -m unittest discover -v` from the checkout. Use loopback servers and temporary storage for tests.
+3. Add focused regression tests. Run `git diff --check` and `uv run python -m unittest discover -v` from the checkout. Use loopback servers and temporary storage for tests.
 4. Commit only the intended changes. Return the issue number, branch, full commit SHA, changed behavior, test results and limitations to the parent chat for publication.
 5. On review findings or a failed user test, read the linked feedback, reproduce the problem and fix it on the existing PR branch. Return the new SHA for another independent review and test.
 6. Start the next ready issue when notified of a verified merge.
@@ -40,7 +40,7 @@ You independently evaluate the published PR against the original issue. Leave th
 
 1. Verify the base and head SHAs. Compare the published diff with the local changes and inspect the exact head in a clean checkout.
 2. Review correctness, regressions, error handling, storage behavior, documentation and test coverage as relevant. Check every acceptance criterion.
-3. Run `python3 -m unittest discover -v`. Report environmental blockers separately from defects.
+3. Run `uv run python -m unittest discover -v`. Report environmental blockers separately from defects.
 4. Return **CLEAR**, **CHANGES REQUESTED** or **BLOCKED** with the full SHA, test count, evidence and any remaining risks. For each finding, include a file and line, observable impact, reproduction and suggested correction.
 5. Have the parent publish the attributed verdict on the PR. Recheck fixes and rerun the suite on each new head. A reviewer comment records the agent’s assessment and cannot substitute for a required GitHub approval.
 
@@ -55,10 +55,10 @@ Use a temporary database to protect existing requests. This example runs offline
 ```sh
 (
   export CURLOID_DB="$(mktemp -d)/requests.sqlite3"
-  python3 -m curloid save user 'https://example.com/users/{id}?q={term}'
-  python3 -m curloid list
-  python3 -m curloid run --saved user --var 'id=a/b' --var 'term=tea & cake' --dry-run
-  python3 -m curloid delete user
+  uv run curloid save user 'https://example.com/users/{id}?q={term}'
+  uv run curloid list
+  uv run curloid run --saved user --var 'id=a/b' --var 'term=tea & cake' --dry-run
+  uv run curloid delete user
 )
 ```
 

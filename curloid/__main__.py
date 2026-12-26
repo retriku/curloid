@@ -48,7 +48,7 @@ def _run(args: Arguments, store: Store) -> None:
             from .ws_session import run_session
         except ImportError:
             raise TransportError(
-                "WebSocket support requires websockets. Run python3 -m pip install -r requirements-ws.txt"
+                "WebSocket support requires websockets. Run uv sync --locked and use uv run curloid ws"
             ) from None
         run_session(url, resolved_headers, args.timeout, store)
         return

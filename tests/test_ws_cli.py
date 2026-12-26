@@ -41,7 +41,7 @@ class WebSocketCLI(unittest.TestCase):
                          b"ws://localhost:9000\n")
         self.assertFalse(self.db.exists())
         failure = self.cli("ws", "ws://localhost:9000", status=1)
-        self.assertIn(b"requirements-ws.txt", failure.stderr)
+        self.assertIn(b"uv sync --locked", failure.stderr)
 
     def test_environment_and_header_preview(self) -> None:
         _ = self.cli("env", "create", "dev")

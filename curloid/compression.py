@@ -57,7 +57,7 @@ def _decode(data: bytes, coding: str) -> bytes:
             return _inflate(data, -zlib.MAX_WBITS)
     if coding == "br":
         if _brotli is None:
-            raise TransportError("Brotli response requires pip install -r requirements-br.txt")
+            raise TransportError("Brotli response requires Brotli. Run uv sync --locked and use uv run curloid")
         try:
             decoder = _brotli.Decompressor()
             result = decoder.process(data, output_buffer_limit=_LIMIT + 1)

@@ -38,7 +38,7 @@ except TransportError as error:
 """
 
 
-@unittest.skipIf(serve is None, "Install requirements-ws.txt for WebSocket tests")
+@unittest.skipIf(serve is None, "Run uv sync --locked for WebSocket tests")
 class SessionTest(unittest.TestCase):
     @cached_property
     def db(self) -> Path:

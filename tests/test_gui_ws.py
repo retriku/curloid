@@ -27,7 +27,7 @@ except ImportError:
     serve = None
 
 
-@unittest.skipIf(serve is None, "Install requirements-ws.txt for GUI WebSocket tests")
+@unittest.skipIf(serve is None, "Run uv sync --locked for GUI WebSocket tests")
 class GuiWebSocketTest(unittest.TestCase):
     @cached_property
     def store(self) -> Store:

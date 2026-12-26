@@ -173,7 +173,7 @@ class CompressionTest(unittest.TestCase):
             self.assertEqual(decode_body(zlib.compress(data, wbits=bits), headers), b"hello")
         self.assertEqual(decode_body(b"", headers), b"")
 
-    @unittest.skipUnless("br" in accept_encoding(), "Install requirements-br.txt")
+    @unittest.skipUnless("br" in accept_encoding(), "Run uv sync --locked")
     def test_brotli(self):
         self.assertEqual(accept_encoding(), "gzip, br, deflate")
         encoded = bytes.fromhex("0b028068656c6c6f03")
@@ -185,7 +185,7 @@ class CompressionTest(unittest.TestCase):
     def test_without_brotli(self):
         with patch("curloid.compression._brotli", None):
             self.assertEqual(accept_encoding(), "gzip, deflate")
-            with self.assertRaisesRegex(TransportError, "requirements-br"):
+            with self.assertRaisesRegex(TransportError, "uv sync --locked"):
                 _ = decode_body(b"data", (("Content-Encoding", "br"),))
 
     def test_invalid_and_oversized(self):

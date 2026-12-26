@@ -35,10 +35,13 @@ class GuiWebSocketTest(unittest.TestCase):
         return Store(Path(directory) / "requests.sqlite3")
 
     def start(self, handler: Callable[[ServerConnection], None],
-              process_request: Callable[[ServerConnection, Request], Response | None] | None = None) -> str:
+              process_request: Callable[[ServerConnection, Request], Response | None] | None = None,
+              protocol: str | None = None) -> str:
         assert serve is not None
+        from websockets.typing import Subprotocol
         server = self.enterContext(serve(
             handler, "127.0.0.1", 0, close_timeout=2, process_request=process_request,
+            subprotocols=[Subprotocol(protocol)] if protocol else None,
         ))
         thread = threading.Thread(target=server.serve_forever, daemon=True)
         thread.start()
@@ -75,7 +78,8 @@ class GuiWebSocketTest(unittest.TestCase):
             "ws_open", method="WS", url=base + "/room/{id}", env="dev", timeout=2,
             headers=["Authorization: Bearer {token}"], vars=["id=a/b"],
         )
-        self.assertEqual(set(opened), {"session"})
+        self.assertIsNone(opened["subprotocol"])
+        self.assertNotIn("Authorization", str(opened))
         self.assertNotIn("test-secret", str(opened))
         self.assertEqual(handshakes, ["/room/a%2Fb"])
         other = Store(self.store.path.with_name("another.sqlite3"))
@@ -96,6 +100,24 @@ class GuiWebSocketTest(unittest.TestCase):
         self.assertTrue(self.api("ws_close", **opened)["closed"])
         self.assertTrue(closed.wait(2))
         self.assertEqual(self.api("ws_poll", **opened), {"closed": True})
+
+    def test_protocol_negotiation_and_generated_headers(self) -> None:
+        received: dict[str, str] = {}
+
+        def inspect_request(_ws: ServerConnection, request: Request) -> Response | None:
+            received.update(request.headers.raw_items())
+            self.assertEqual(request.headers.get_all("Sec-WebSocket-Protocol"), ["chat, graphql-transport-ws"])
+
+        base = self.start(lambda ws: ws.close(), inspect_request, protocol="graphql-transport-ws")
+        opened = self.api("ws_open", method="WS", url=base, timeout=2,
+                          headers=["sec-websocket-protocol: chat, {proto}", "User-Agent: test-secret"],
+                          vars=["proto=graphql-transport-ws"])
+        self.assertEqual(opened["subprotocol"], "graphql-transport-ws")
+        shown = dict(cast(list[tuple[str, str]], opened["automaticHeaders"]))
+        for name in ("Host", "Upgrade", "Connection", "Sec-WebSocket-Key", "Sec-WebSocket-Version"):
+            self.assertEqual(shown[name], received[name])
+        self.assertNotIn("test-secret", str(opened))
+        _ = self.api("ws_close", session=opened["session"])
 
     def test_remote_close_preserves_final_frame_without_reason(self) -> None:
         def finish(ws: ServerConnection) -> None:

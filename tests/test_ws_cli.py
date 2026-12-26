@@ -54,11 +54,18 @@ class WebSocketCLI(unittest.TestCase):
         self.assertEqual(self.cli("ws", "{scheme}://[::1]:{port}", "--var", "scheme=ws",
                                   "--var", "port=8000", "--dry-run").stdout, b"ws://[::1]:8000\n")
 
+    def test_protocol_preview(self) -> None:
+        _ = self.cli("ws", "ws://localhost", "-H", "sec-websocket-protocol: {protocol}, chat",
+                     "--var", "protocol=graphql-transport-ws", "--dry-run")
+        for value in ("", "a, ", "a, a", "invalid value", "x/y"):
+            _ = self.cli("ws", "ws://localhost", "-H", "Sec-WebSocket-Protocol: " + value,
+                         "--dry-run", status=2)
+
     def test_ws_inputs_fail_before_connection(self) -> None:
         for url in ("http://example.org", "wss://x/#", "ws://x:0", "ws://user:pass@x", "ws://x/{id}"):
             with self.subTest(url=url):
                 _ = self.cli("ws", url, status=2)
-        for header in ("Connection", "Upgrade", "Sec-WebSocket-Key", "sec-websocket-protocol"):
+        for header in ("Connection", "Upgrade", "Sec-WebSocket-Key", "sec-websocket-extensions"):
             failed = self.cli("ws", "ws://localhost", "-H", header + ": synthetic", status=2)
             self.assertNotIn(b"synthetic", failed.stderr)
         _ = self.cli("run", "ws://localhost", "--dry-run", status=2)

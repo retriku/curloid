@@ -143,6 +143,9 @@ nav button[data-count]::after{content:attr(data-count);border-radius:5px;padding
 #empty h3{margin:10px 0 6px;font-size:16px;letter-spacing:-.25px}
 #empty p{color:var(--muted);font-size:13px}
 #output,#stream{white-space:pre-wrap;overflow-wrap:anywhere;margin:0;padding:17px 21px;max-height:55vh;overflow:auto;font:13px/1.65 var(--mono);tab-size:2}
+#wsHandshake{border-bottom:1px solid var(--line);padding:12px 20px}
+#wsHandshake summary{cursor:pointer;font-weight:550}
+#wsHeaders{font:13px/1.6 var(--mono);white-space:pre-wrap;overflow-wrap:anywhere;margin:10px 0 0}
 #stream{flex:1;min-height:120px;max-height:36vh}
 #stream div{padding:5px 0;border-bottom:1px solid var(--line)}
 #stream b{color:var(--get);margin-right:10px}

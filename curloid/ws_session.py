@@ -15,8 +15,9 @@ from websockets.exceptions import ConnectionClosedOK, WebSocketException
 
 from .models import StorageError, TransportError
 from .store import Store
+from .ws_headers import automatic_headers, handshake
 
-_HELP = "/send NAME  send a saved message | /list  list names | /help  help | /quit  disconnect"
+_HELP = "/send NAME  send a saved message | /headers  show automatic headers | /list  list names | /help  help | /quit  disconnect"
 
 
 class _DirectConnect(connect):
@@ -106,10 +107,16 @@ async def _lines() -> AsyncIterator[str]:
         yield buffer.decode(sys.stdin.encoding)
 
 
-async def _send(ws: ClientConnection, store: Store) -> None:
+async def _send(ws: ClientConnection, store: Store, extra: dict[str, str]) -> None:
     async for line in _lines():
         if line == "/quit":
             return
+        if line == "/headers":
+            if ws.request is not None:
+                for name, value in automatic_headers(ws.request.headers.raw_items(), extra):
+                    _status(f"{name}: {value}")
+            _status("Negotiated subprotocol: " + (ws.subprotocol or "none"))
+            continue
         if line == "/help":
             _status(_HELP)
             continue
@@ -142,12 +149,13 @@ async def _session(url: str, headers: dict[str, str], timeout: float, store: Sto
     # Disable protocol logging to avoid exposing handshake headers or frame contents.
     logger = logging.Logger("curloid.ws")
     logger.disabled = True
+    extra, offered = handshake(headers)
     async with _DirectConnect(
-        url, additional_headers=headers, proxy=None, open_timeout=timeout,
+        url, additional_headers=extra, subprotocols=offered, proxy=None, open_timeout=timeout,
         close_timeout=timeout, logger=logger,
     ) as ws:
         _status("WebSocket connected. Type /help for commands.")
-        sender = asyncio.create_task(_send(ws, store))
+        sender = asyncio.create_task(_send(ws, store, extra))
         receiver = asyncio.create_task(_receive(ws))
         try:
             done, _ = await asyncio.wait((sender, receiver), return_when=asyncio.FIRST_COMPLETED)

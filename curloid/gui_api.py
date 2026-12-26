@@ -80,6 +80,7 @@ def _run(action: str, request: Request, store: Store) -> Data:
         "status": response.status, "headers": response.headers,
         "body": response.body_bytes.decode("utf-8", errors="replace"),
         "elapsed_ms": round(elapsed, 2), "size": len(response.body_bytes),
+        "compressed_size": response.compressed_size,
     }
     if 200 <= response.status < 300 and (prepared.capture_headers or prepared.capture_paths):
         try:

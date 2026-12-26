@@ -239,6 +239,7 @@ class GuiTest(unittest.TestCase):
         assert isinstance(result["headers"], list)
         self.assertGreaterEqual(result["elapsed_ms"], 0)
         self.assertEqual(result["size"], len(result["body"].encode()))
+        self.assertEqual(result["compressed_size"], len(gzip.compress(b'{"id":42}')))
         self.assertEqual(result["headers"][-3], ["content-encoding", "gzip"])
         self.assertEqual(result["headers"][-2:], [["X-Id", "a"], ["X-Id", "b"]])
         self.assertEqual(self.api("vars", env="dev"), {"keys": ["answer", "first", "item"]})

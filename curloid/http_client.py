@@ -6,7 +6,7 @@ from contextlib import closing
 from http.client import HTTPConnection, HTTPException, HTTPSConnection
 from urllib.parse import quote, urlsplit
 
-from .compression import accept_encoding, decode_body
+from .compression import accept_encoding, decode_response
 from .headers import validate_resolved_headers
 from .models import BODY_METHODS, Response, TransportError, ValidationError
 from .templates import validate
@@ -75,7 +75,7 @@ def _request(
                 conn.request(method, target, body=body, headers=fields)
             with conn.getresponse() as response:
                 metadata = tuple(response.getheaders())
-                return Response(response.status, decode_body(response.read(), metadata), metadata)
+                return decode_response(response.status, response.read(), metadata)
     except TimeoutError:
         raise TransportError("Request timed out") from None
     except ssl.SSLError:

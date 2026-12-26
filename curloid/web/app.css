@@ -136,7 +136,7 @@ nav button[data-count]::after{content:attr(data-count);border-radius:5px;padding
 .add{color:var(--blue);padding:0 5px;border:none;margin-top:8px;height:30px}
 .hint{font-size:12px;color:var(--muted);line-height:1.5;margin:0 0 10px}
 .result{display:flex;flex-direction:column;flex:1;min-height:275px}
-.resultbar{height:51px;flex:none;padding:0 20px;border-bottom:1px solid var(--line)}
+.resultbar{min-height:51px;flex:none;flex-wrap:wrap;padding:6px 20px;border-bottom:1px solid var(--line)}
 #status:not(:empty){border-radius:6px;padding:4px 8px;font:600 12px var(--mono);color:var(--success);background:var(--success-bg)}
 #status.error:not(:empty){background:var(--danger-bg);color:var(--danger)}
 #empty{flex:1;display:grid;place-content:center;justify-items:center;text-align:center;padding:22px}
@@ -209,6 +209,7 @@ nav{gap:17px;padding:0 12px}
 h1{font-size:18px}
 .resultbar{padding:0 10px;gap:6px}
 #stats{font-size:11px}
+#stats:not(:empty){order:1;flex-basis:100%;padding-bottom:8px}
 }
 @media(max-width:400px){
   .envbox{order:2;flex:1}

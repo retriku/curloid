@@ -461,7 +461,7 @@ python -m pip install -r requirements-br.txt
 
 With Brotli installed, Curloid sends `Accept-Encoding: gzip, br, deflate` by default. Otherwise it sends `gzip, deflate`. A saved or explicit header overrides the default. For example, use `-H 'Accept-Encoding: identity'` to request an uncompressed response.
 
-Curloid decodes responses such as `Content-Encoding: gzip` before display, CLI output and JSON capture. The GUI shows the decoded size and original response headers. Decoding allows up to five layers and 64 MiB per decoded layer. Invalid or unsupported encodings stop the request without updating captures.
+Curloid decodes responses such as `Content-Encoding: gzip` before display, CLI output and JSON capture. For compressed responses, the GUI and CLI show the compressed and uncompressed body sizes in bytes, excluding headers and transfer framing. The CLI writes these counts to stderr and keeps stdout for the decoded body. The GUI retains the original response headers. Decoding allows up to five layers and 64 MiB per decoded layer. Invalid or unsupported encodings stop the request without updating captures.
 
 ## Output and exit codes
 

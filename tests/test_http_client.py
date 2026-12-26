@@ -10,7 +10,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from typing import ClassVar
 from unittest.mock import Mock, patch
 
-from curloid.compression import accept_encoding, decode_body
+from curloid.compression import accept_encoding, decode_response
 from curloid.http_client import get, post
 from curloid.models import TransportError, ValidationError
 from tests._typing import override
@@ -89,6 +89,8 @@ class TransportTest(unittest.TestCase):
         cli = subprocess.run([sys.executable, "-m", "curloid", "run", url],
                              capture_output=True, check=True, timeout=5)
         self.assertEqual(cli.stdout, b"hello")
+        size = len(gzip.compress(b"hello"))
+        self.assertEqual(cli.stderr, f"HTTP 200\n{size} B compressed, 5 B uncompressed\n".encode())
 
     def test_exact_target(self):
         path = "/users/a%2Fb?q=tea%20%26%20cake&q=2"
@@ -150,7 +152,20 @@ class TransportTest(unittest.TestCase):
         self.assertEqual(len(self.server.paths), before)
 
 
+def decode_body(data: bytes, headers: tuple[tuple[str, str], ...]) -> bytes:
+    return decode_response(200, data, headers).body_bytes
+
+
 class CompressionTest(unittest.TestCase):
+    def test_sizes_count_payload_bytes_once(self):
+        body = "東京".encode()
+        payload = zlib.compress(gzip.compress(body))
+        response = decode_response(422, payload, (("Content-Encoding", "gzip, deflate"),))
+        self.assertEqual(response.compressed_size, len(payload))
+        self.assertEqual(response.body_bytes, body)
+        self.assertIsNone(decode_response(200, body, (("Content-Encoding", "identity"),)).compressed_size)
+        self.assertIsNone(decode_response(204, b"", (("Content-Encoding", "gzip"),)).compressed_size)
+
     def test_deflate_and_stacked_encodings(self):
         headers = (("content-encoding", "identity, gzip"), ("Content-Encoding", "deflate"))
         data = gzip.compress(b"hello")

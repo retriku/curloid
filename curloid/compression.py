@@ -6,7 +6,7 @@ from importlib import import_module
 from io import BytesIO
 from typing import Protocol, cast
 
-from .models import TransportError
+from .models import Response, TransportError
 
 
 class _Decoder(Protocol):
@@ -69,14 +69,16 @@ def _decode(data: bytes, coding: str) -> bytes:
     raise TransportError("Unsupported response Content-Encoding")
 
 
-def decode_body(data: bytes, headers: tuple[tuple[str, str], ...]) -> bytes:
+def decode_response(status: int, data: bytes, headers: tuple[tuple[str, str], ...]) -> Response:
+    """Measure the encoded payload before decoding, independent of Content-Length."""
     if not data:
-        return data
+        return Response(status, data, headers)
     codings = [
         item.strip().lower()
         for name, value in headers if name.lower() == "content-encoding"
         for item in value.split(",") if item.strip().lower() not in ("", "identity")
     ]
+    compressed_size = len(data) if codings else None
     if len(codings) > 5:
         raise TransportError("Too many response Content-Encoding layers")
     for coding in reversed(codings):
@@ -86,4 +88,4 @@ def decode_body(data: bytes, headers: tuple[tuple[str, str], ...]) -> bytes:
             raise TransportError(f"Invalid {coding} response") from None
         if len(data) > _LIMIT:
             raise TransportError("Decoded response exceeds 64 MiB")
-    return data
+    return Response(status, data, headers, compressed_size)

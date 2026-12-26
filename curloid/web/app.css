@@ -160,7 +160,13 @@ dialog .row input,dialog .row select{flex:1}
 dialog p{color:var(--muted);line-height:1.6;margin:12px 0;overflow-wrap:anywhere}
 dialog .actions{margin-top:18px;justify-content:end}
 #modalError:not(:empty){margin-top:10px}
-.key{flex:1;overflow-wrap:anywhere;font-family:var(--mono)}
+dialog .row textarea{flex:1;padding:7px 10px;min-height:36px}
+.key{flex:1;min-width:0;overflow-wrap:anywhere;font-family:var(--mono)}
+.saved-value{margin-top:5px;color:var(--muted);white-space:pre-wrap;max-height:9em;overflow:auto;user-select:all}
+@media(max-width:520px){
+  dialog .row:has(.key){flex-wrap:wrap;border-top:1px solid var(--line);padding-top:12px}
+  dialog .key{flex-basis:100%}
+}
 dialog:has(.git-panel){width:min(640px,94vw);overflow-wrap:anywhere}
 .git-panel strong{min-width:0}
 .git-panel code,.git-diff{font:12px/1.6 var(--mono)}

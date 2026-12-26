@@ -219,6 +219,20 @@ class GuiTest(unittest.TestCase):
         _ = self.api("delete", name="user")
         self.assertEqual(self.cli("list"), b"")
 
+    def test_read_one_variable_in_selected_scope(self) -> None:
+        _ = self.api("env_create", name="dev")
+        _ = self.api("var_set", key="item", value="global")
+        _ = self.api("var_set", key="other", value="private")
+        _ = self.api("var_set", env="dev", key="item", value="")
+        self.assertEqual(self.api("vars"), {"keys": ["item", "other"]})
+        self.assertEqual(self.api("var_get", key="item"), {"value": "global"})
+        self.assertEqual(self.api("var_get", env="dev", key="item"), {"value": ""})
+        _ = self.api("var_set", env="dev", key="item", value="line\n<two>")
+        self.assertEqual(self.api("var_get", env="dev", key="item"), {"value": "line\n<two>"})
+        _ = self.api("var_unset", env="dev", key="item")
+        _ = self.api("var_get", 400, env="dev", key="item")
+        _ = self.api("var_get", 400, key=None)
+
     def test_send_preview_captures_and_http_errors(self) -> None:
         with patch("socket.getfqdn", return_value="localhost"):
             endpoint = RecordingServer()

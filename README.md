@@ -96,7 +96,7 @@ Curloid opens your browser and prints a private loopback URL. Keep the terminal 
 4. Click **Send** (Ctrl/Cmd+Enter) to contact the server. Inspect the status, time, size, body, raw text and response headers. **Save** (Ctrl/Cmd+S) adds an HTTP template to the searchable sidebar. The CLI and GUI share saved data. Reload the page after CLI changes.
 5. For [WebSockets](#live-websocket-sessions), select **WS**, enter a WebSocket URL and click **Connect**. Use **+** beside **Messages** to save text or JSON. Select a message or type one, click **Send**, and watch incoming messages until you disconnect. Binary frames appear as base64.
 
-Both interfaces honor `CURLOID_DB` and `--db` (for example, `uv run curloid --db demo.sqlite3 gui`). Stored values and templates are plain text. The GUI hides stored variable values in lists, but previews and responses can expose secrets. Browser submissions are limited to 8 MiB including the JSON envelope. The GUI displays responses as UTF-8 text with replacement for invalid bytes.
+Both interfaces honor `CURLOID_DB` and `--db` (for example, `uv run curloid --db demo.sqlite3 gui`). Stored values and templates are plain text. In **Manage variables**, choose Global or an environment. **Show** reveals one stored value and **Hide** conceals it. **Edit** fills in the current value for that scope. Previews and responses can also expose secrets. Browser submissions are limited to 8 MiB including the JSON envelope. The GUI displays responses as UTF-8 text with replacement for invalid bytes.
 
 ## CLI examples
 

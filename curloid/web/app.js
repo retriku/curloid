@@ -269,6 +269,9 @@ function dialog(title, ...children) {
   $("modalError").textContent = "";
   if (!$("modal").open) $("modal").showModal();
 }
+$("modal").onclose = () => {
+  if (!$("modal").open) $("modalBody").replaceChildren();
+};
 const closeDialog = () => $("modal").close();
 $("closeBtn").onclick = closeDialog;
 
@@ -452,7 +455,10 @@ async function manage() {
     await refresh(name);
     await manage();
   }, "", "plus");
-  const key = input("Variable name"), value = input("Value");
+  const key = input("Variable name"), value = input("Value", "", "textarea");
+  value.rows = 1;
+  let editId = 0;
+  key.oninput = value.oninput = () => { editId++; };
   const set = button("Set", async () => {
     const name = key.value.trim();
     if (keys.includes(name) && !confirm("Replace the value of " + name + "?")) return;
@@ -460,18 +466,48 @@ async function manage() {
     await manage();
   }, "primary");
   dialog("Manage variables", scopes, row(newEnv, create),
-    el("p", "Environment values override global values. Values are stored locally in plain text and hidden here."),
+    el("p", "Environment values override global values. Show or edit a value to see it in plain text."),
     row(key, value, set));
   for (const name of keys) {
-    $("modalBody").append(row(el("span", name, "key"), button("Edit", () => {
+    const details = el("div", "", "key");
+    const saved = el("div", "", "saved-value");
+    saved.hidden = true;
+    details.append(el("span", name), saved);
+    const loadValue = () => api("var_get", {env, key: name});
+    const toggle = button("Show", async () => {
+      if (saved.hidden) {
+        toggle.disabled = true;
+        try {
+          const result = await loadValue();
+          saved.textContent = result.value === "" ? "(empty)" : result.value;
+        } finally {
+          toggle.disabled = false;
+        }
+      } else {
+        saved.textContent = "";
+      }
+      saved.hidden = !saved.hidden;
+      toggle.textContent = saved.hidden ? "Show" : "Hide";
+      toggle.setAttribute("aria-expanded", String(!saved.hidden));
+    });
+    toggle.setAttribute("aria-expanded", "false");
+    const edit = button("Edit", async () => {
+      const id = ++editId;
+      const result = await loadValue();
+      if (id !== editId || !key.isConnected || !$("modal").open) return;
       key.value = name;
-      value.value = "";
+      value.value = result.value;
       value.focus();
-    }), button("Remove " + name, async () => {
+      value.select();
+    });
+    const line = row(details, toggle, edit, button("Remove " + name, async () => {
       if (!confirm("Remove " + name + " from " + (env || "Global") + "?")) return;
       await api("var_unset", {env, key: name});
       await manage();
-    }, "icon danger", "trash")));
+    }, "icon danger", "trash"));
+    line.setAttribute("role", "group");
+    line.setAttribute("aria-label", name);
+    $("modalBody").append(line);
   }
 }
 $("manage").onclick = guard(manage);

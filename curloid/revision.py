@@ -13,6 +13,7 @@ from .headers import parse_headers
 from .models import BODY_METHODS, PostBody, ValidationError
 from .store import Store
 from .templates import validate as validate_url
+from .ws_headers import validate_ws_headers
 
 Files = dict[str, str]
 _Record = dict[str, object]
@@ -80,13 +81,18 @@ def _request_body(record: _Record) -> PostBody | None:
 
 
 def _check_request(record: _Record) -> None:
-    if record.keys() != _REQUEST_KEYS:
+    websocket = _text(record, "method") == "WS"
+    expected = {"name", "url", "method", "headers", "messages"} if websocket else _REQUEST_KEYS
+    if record.keys() != expected:
         raise ValidationError("Invalid shared request fields")
     url = _text(record, "url")
-    validate_url(url)
-    validate_captures(_strings(record, "captureHeaders"), _strings(record, "captureJson"))
-    _ = _request_body(record)
+    validate_url(url, websocket=websocket)
     headers = parse_headers(_strings(record, "headers"))
+    if websocket:
+        validate_ws_headers(headers)
+    else:
+        validate_captures(_strings(record, "captureHeaders"), _strings(record, "captureJson"))
+        _ = _request_body(record)
     for name, value in headers.items():
         if _SECRET.search(name) and value and not re.fullmatch(
             r"(?:(?:Bearer|Basic|Token) +)?" + _REFERENCE, value.strip(), re.I
@@ -134,6 +140,12 @@ def _records(files: Files) -> dict[str, list[_Record]]:
             groups[group].append(record)
     except (ValueError, RecursionError):
         raise ValidationError("Invalid JSON or encoding in shared project") from None
+    available = {_text(r, "name") for r in groups["messages"]}
+    for request in groups["requests"]:
+        if request["method"] == "WS":
+            linked = _strings(request, "messages")
+            if len(set(linked)) != len(linked) or not available.issuperset(linked):
+                raise ValidationError("Duplicate or unknown message in shared WebSocket connection")
     return groups
 
 
@@ -159,7 +171,14 @@ def export(db: sqlite3.Connection) -> Files:
     store = Store.bind(db)
     files: Files = {_MANIFEST: _VERSION}
     for name in store.names():
-        url, captures, paths, headers, body = store.load_http(name)
+        item = store.load_template(name)
+        if item.messages is not None:
+            files[_path("requests", name)] = _encode({
+                "name": name, "url": item.url, "method": "WS",
+                "headers": item.headers, "messages": item.messages,
+            })
+            continue
+        url, captures, paths, headers, body, _ = item
         kind = "none"
         if body is not None and body.template is not None:
             kind = "json" if body.is_json else "text"
@@ -194,13 +213,17 @@ def apply(db: sqlite3.Connection, files: Files) -> None:
         store.create_env(name)
     for name in store.names():
         store.delete(name)
+    for name in store.message_names():
+        store.delete_message(name)
+    for message in groups["messages"]:
+        store.save_message(_text(message, "name"), _text(message, "body"))
     for request in groups["requests"]:
+        if request["method"] == "WS":
+            store.save(_text(request, "name"), _text(request, "url"),
+                       request_headers=_strings(request, "headers"), ws_messages=_strings(request, "messages"))
+            continue
         store.save(
             _text(request, "name"), _text(request, "url"),
             headers=_strings(request, "captureHeaders"), paths=_strings(request, "captureJson"),
             request_headers=_strings(request, "headers"), post_body=_request_body(request),
         )
-    for name in store.message_names():
-        store.delete_message(name)
-    for message in groups["messages"]:
-        store.save_message(_text(message, "name"), _text(message, "body"))

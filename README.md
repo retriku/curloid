@@ -125,7 +125,7 @@ The preview prints `https://api.example.com/users/42?lang=en`. Your shell may re
 
 ## Live WebSocket sessions
 
-Save messages once. Text and JSON are sent literally, including braces. Messages have their own names, separate from saved HTTP requests.
+Save messages once. Text and JSON are sent literally, including braces. Messages have their own names, separate from saved requests and connections.
 
 ```sh
 uv run curloid message save subscribe '{"action":"subscribe","channel":"updates"}'
@@ -152,6 +152,23 @@ hello
 Use `/help` for commands. Plain lines send one text message each. Incoming text goes to stdout and incoming binary messages appear as `base64:` followed by their encoded data. Status and command feedback go to stderr. Keep stdin open to continue receiving. EOF, Ctrl+C and `/quit` close the session.
 
 To edit a message, repeat `message save` with `--replace`. Remove it with `uv run curloid message delete subscribe`. Curloid reads the latest saved text on each `/send`. Messages persist in plaintext, so avoid storing credentials in them.
+
+### Save and reopen a WebSocket connection
+
+Select **WS**, enter a URL and add handshake headers in **Headers**. In **Messages**, select existing messages or choose **New linked message**. Click **Save**, name the connection and choose **Save connection**. It appears under **Saved requests** with a **WS** badge. Open it, select an environment and click **Connect**. Choose a saved message and click **Send**. Opening or connecting never sends a message automatically.
+
+```sh
+uv run curloid message save init '{"type":"connection_init"}'
+uv run curloid var set wsBase=wss://example.org
+uv run curloid save graph -X WS '{wsBase}/graphql' \
+  -H 'Sec-WebSocket-Protocol: graphql-transport-ws' \
+  -H 'Authorization: Bearer {token}' --message init
+uv run curloid ws --saved graph --var token=example --dry-run
+```
+
+Set your own endpoint and token before connecting with `uv run curloid ws --saved graph`. Type `/list` to see linked messages and `/send init` to send the latest saved text. Repeat `--message NAME` to link more messages. With no links, the picker and `/list` show all project messages. A literal `ws://` or `wss://` URL implies WS on save. Use `-X WS` for a variable base URL. Use `--replace` to overwrite a template, `list` to find it and `delete NAME` to remove it.
+
+Message edits affect every connection that links to that name. Deleting a message unlinks it everywhere. Deleting a connection keeps the messages. Git sharing includes connection templates and message text. Keep credentials in variables and use placeholders in headers. Update older clients before sharing saved WebSocket connections.
 
 ### Local echo server
 

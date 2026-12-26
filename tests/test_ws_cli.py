@@ -54,6 +54,23 @@ class WebSocketCLI(unittest.TestCase):
         self.assertEqual(self.cli("ws", "{scheme}://[::1]:{port}", "--var", "scheme=ws",
                                   "--var", "port=8000", "--dry-run").stdout, b"ws://[::1]:8000\n")
 
+    def test_saved_connection(self) -> None:
+        _ = self.cli("message", "save", "init", "hello")
+        _ = self.cli("save", "graph", "-X", "WS", "{base}/graphql",
+                     "-H", "Authorization: Bearer {token}", "--message", "init")
+        _ = self.cli("save", "graph", "ws://localhost", "--replace", "--message", "missing", status=1)
+        _ = self.cli("run", "--saved", "graph", "--dry-run", status=1)
+        result = self.cli("ws", "--saved", "graph", "--var", "base=wss://example.org",
+                          "-H", "authorization: override", "--dry-run")
+        self.assertEqual(result.stdout, b"wss://example.org/graphql\n")
+        _ = self.cli("save", "graph", "ws://localhost/again", "--replace")
+        self.assertEqual(self.cli("ws", "--saved", "graph", "--dry-run").stdout, b"ws://localhost/again\n")
+        _ = self.cli("save", "graph", "https://example.org", "--replace")
+        _ = self.cli("ws", "--saved", "graph", "--dry-run", status=2)
+        _ = self.cli("save", "bad", "https://example.org", "--message", "init", status=2)
+        _ = self.cli("save", "bad", "ws://localhost", "--data", "no", status=2)
+        _ = self.cli("save", "bad", "ws://localhost", "-H", "Upgrade: websocket", status=2)
+
     def test_protocol_preview(self) -> None:
         _ = self.cli("ws", "ws://localhost", "-H", "sec-websocket-protocol: {protocol}, chat",
                      "--var", "protocol=graphql-transport-ws", "--dry-run")

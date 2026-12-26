@@ -5,6 +5,7 @@ const one = selector => document.querySelector(selector);
 const token = location.hash.slice(1);
 let library = {requests: [], messages: [], environments: []};
 let pending = 0, switching = false;
+let linkedMessages = [];
 let current = "", session = "", busy = false;
 
 function el(tag, text = "", cls = "") {
@@ -127,14 +128,14 @@ function renderLibrary() {
   const query = $("filter").value.toLowerCase();
   $("requestCount").textContent = library.requests.length;
   for (const group of ["requests", "messages"]) {
-    const http = group === "requests";
+    const request = group === "requests";
     const list = $(group);
     list.replaceChildren();
     for (const name of library[group]) {
       if (!name.toLowerCase().includes(query)) continue;
-      const btn = button("", () => http ? edit(name) : messageDialog(name));
+      const btn = button("", () => request ? edit(name) : messageDialog(name));
       btn.title = name;
-      if (http) {
+      if (request) {
         const method = library.methods[name];
         btn.append(el("b", method, method.toLowerCase()));
         btn.classList.toggle("active", name === current);
@@ -143,7 +144,7 @@ function renderLibrary() {
       list.append(btn);
     }
     if (!list.childElementCount) list.append(el("p", query ? "No matches" :
-      http ? "Save a request to reuse it here." : "Save WebSocket messages with +."));
+      request ? "Save a request to reuse it here." : "Save WebSocket messages with +."));
   }
 }
 
@@ -168,7 +169,7 @@ function showLibrary(state, env) {
   projectOptions(library.projects);
   document.title = (library.project || "Custom database") + " · Curloid";
   options($("env"), library.environments, "Global", env);
-  options($("savedMessage"), library.messages, "Saved message", $("savedMessage").value);
+  renderMessages();
   renderLibrary();
 }
 
@@ -328,7 +329,7 @@ function gitActions(...items) {
 async function reviewGit(fields) {
   const op = fields.operation;
   const incoming = op === "pull" || op === "join";
-  if (incoming && hasRequestDraft()) {
+  if (incoming && (hasRequestDraft() || $("draft").value)) {
     throw Error("Save or discard request edits, clear temporary values and reset the timeout to 10 before importing.");
   }
   if (fields.message === "") throw Error("Enter a commit message.");
@@ -512,14 +513,42 @@ async function manage() {
 }
 $("manage").onclick = guard(manage);
 
-async function messageDialog(original = "") {
+function updateMessagePicker() {
+  const count = linkedMessages.length;
+  if (count) tab("linked").dataset.count = count;
+  else delete tab("linked").dataset.count;
+  options($("savedMessage"), count ? linkedMessages : library.messages, "Saved message", $("savedMessage").value);
+}
+
+function renderMessages() {
+  const available = new Set(library.messages);
+  linkedMessages = linkedMessages.filter(name => available.has(name));
+  const choices = $("messageChoices");
+  choices.replaceChildren();
+  for (const name of library.messages) {
+    const checkbox = el("input");
+    checkbox.type = "checkbox";
+    checkbox.checked = linkedMessages.includes(name);
+    checkbox.onchange = () => {
+      if (checkbox.checked) linkedMessages.push(name);
+      else linkedMessages = linkedMessages.filter(item => item !== name);
+      updateMessagePicker();
+    };
+    const label = el("label");
+    label.append(checkbox, name);
+    choices.append(label);
+  }
+  updateMessagePicker();
+}
+
+async function messageDialog(original = "", link = false) {
   const name = input("Message name", original);
   const text = input("Message text", original ? (await api("message_load", {name: original})).text : "", "textarea");
   text.rows = 5;
   const actions = row();
   actions.className = "actions";
   if (original) actions.append(button("Delete", async () => {
-    if (!confirm("Delete message " + original + "?")) return;
+    if (!confirm("Delete message " + original + " and unlink it from all saved connections?")) return;
     await api("message_delete", {name: original});
     closeDialog();
     await refresh();
@@ -529,6 +558,10 @@ async function messageDialog(original = "") {
     const replace = library.messages.includes(target);
     if (replace && !confirm("Replace message " + target + "?")) return;
     await api("message_save", {name: target, text: text.value, replace});
+    if (link && !linkedMessages.includes(target)) {
+      linkedMessages.push(target);
+      changed("linked");
+    }
     closeDialog();
     await refresh();
   }, "primary"));
@@ -536,6 +569,7 @@ async function messageDialog(original = "") {
   name.focus();
 }
 $("newMessage").onclick = guard(() => messageDialog());
+$("linkNew").onclick = guard(() => messageDialog("", true));
 
 // The editor keeps run-time overrides separate from reusable templates.
 const panels = {
@@ -640,6 +674,7 @@ function fields(saving = false) {
   const bodyType = bodyMethods.has(method) ? $("bodyType").value : "none";
   const result = {url: $("url").value.trim(), method, headers: [], vars: [], captureHeaders: [], captureJson: [],
     bodyType, body: bodyType === "none" ? "" : $("payload").value};
+  if (saving && method === "WS") result.messages = [...linkedMessages];
   if (!saving) {
     result.env = $("env").value || null;
     result.timeout = Number($("timeout").value);
@@ -667,9 +702,9 @@ function controls() {
   const method = $("method").value, ws = method === "WS";
   $("method").className = method.toLowerCase();
   $("url").placeholder = ws ? "Enter a ws:// or wss:// URL" : "Enter a URL or {baseUrl}/users";
-  $("saveBtn").hidden = ws;
+  tab("linked").hidden = !ws;
   if ($("wsHint")) $("wsHint").hidden = !ws;
-  $("remove").hidden = ws || !current;
+  $("remove").hidden = !current;
   tab("body").hidden = !bodyMethods.has(method);
   tab("capture").hidden = ws;
   if (one("#tabs .active").hidden) selectTab("headers");
@@ -677,7 +712,8 @@ function controls() {
   $("send").replaceChildren(icon(session ? "close" : "plane"), el("span", busy ? "Working…" : label));
   $("send").setAttribute("aria-label", label);
   $("send").disabled = busy;
-  for (const id of ["url", "method", "env", "preview", "manage", "new", "saveBtn", "remove"]) {
+  $("saveBtn").disabled = busy;
+  for (const id of ["url", "method", "env", "preview", "manage", "new", "remove"]) {
     $(id).disabled = busy || !!session;
   }
   one(".editor").inert = busy || !!session;
@@ -702,8 +738,11 @@ function title(name) {
 
 async function edit(name = "") {
   if (session || busy) return notice("Finish the current request or disconnect first.");
-  if (!$("dirty").hidden && !confirm("Discard unsaved request changes?")) return;
+  if ((!$("dirty").hidden || $("draft").value) && !confirm("Discard unsaved request changes and message draft?")) return;
   const item = name ? await api("load", {name}) : {};
+  $("draft").value = $("savedMessage").value = "";
+  linkedMessages = item.messages || [];
+  renderMessages();
   $("method").value = item.method || "GET";
   $("url").value = item.url || "";
   switchBody(item);
@@ -725,8 +764,10 @@ $("new").onclick = guard(() => edit());
 
 $("saveBtn").onclick = guard(() => {
   const request = fields(true);
-  const name = input("Request name", current);
-  const save = button("Save request", async () => {
+  const ws = request.method === "WS";
+  const label = ws ? "Save connection" : "Save request";
+  const name = input(ws ? "Connection name" : "Request name", current);
+  const save = button(label, async () => {
     const target = name.value.trim();
     const replace = library.requests.includes(target);
     if (replace && !confirm("Replace saved request " + target + "?")) return;
@@ -738,14 +779,18 @@ $("saveBtn").onclick = guard(() => {
     notice("Saved " + target);
   }, "primary");
   name.onkeydown = e => { if (e.key === "Enter") save.click(); };
-  dialog("Save request", labeled("Name", name),
-    el("p", "Saves the URL, headers, body and captures in plain text. Use placeholders for secrets. Environment, overrides and timeout stay out of the template."), save);
+  const summary = ws
+    ? "Saves the URL, headers and " + (linkedMessages.length ? "linked messages by name." : "access to all project messages.")
+    : "Saves the URL, headers, body and captures.";
+  dialog(label, labeled("Name", name),
+    el("p", summary + " Use placeholders for secrets. Templates are stored in plain text. Environment, overrides and timeout stay out of the template."), save);
   name.select();
 });
 
 $("remove").onclick = guard(async () => {
-  if (!confirm("Remove saved request “" + current + "” from this project and discard any edits? No HTTP request will be sent.")) return;
+  if (!confirm("Remove saved request “" + current + "” from this project and discard any edits? Saved messages will be kept.")) return;
   await api("delete", {name: current});
+  $("draft").value = "";
   $("dirty").hidden = true;
   await edit();
   await refresh();

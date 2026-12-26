@@ -9,7 +9,7 @@ from .http_client import validate_timeout
 from .models import BODY_METHODS, PostBody, ValidationError
 from .store import Store
 from .templates import placeholders, resolve, validate
-from .ws_headers import protocols
+from .ws_headers import protocols, validate_ws_headers
 
 
 @dataclass
@@ -25,6 +25,7 @@ class Request:
     data: str | None = None
     json: str | None = None
     timeout: float = 10
+    messages: list[str] = field(default_factory=list)
 
 
 @dataclass
@@ -35,6 +36,7 @@ class Prepared:
     payload: bytes | None
     capture_headers: list[str]
     capture_paths: list[str]
+    messages: list[str] = field(default_factory=list)
 
 
 def _select_body(args: Request, saved: PostBody | None = None) -> PostBody | None:
@@ -56,8 +58,17 @@ def _select_body(args: Request, saved: PostBody | None = None) -> PostBody | Non
 
 
 def save_request(args: Request, store: Store, name: str, replace: bool) -> None:
-    validate(args.url)
-    _ = parse_headers(args.header)
+    websocket = args.method == "WS" or (args.method is None and args.url.lower().startswith(("ws://", "wss://")))
+    validate(args.url, websocket=websocket)
+    outgoing = parse_headers(args.header)
+    if websocket:
+        if args.data is not None or args.json is not None or args.capture_header or args.capture_json:
+            raise ValidationError("WebSocket connections cannot include HTTP bodies or captures")
+        validate_ws_headers(outgoing)
+        store.save(name, args.url, replace=replace, request_headers=args.header, ws_messages=args.messages)
+        return
+    if args.messages:
+        raise ValidationError("Linked messages require a WebSocket connection")
     validate_captures(args.capture_header, args.capture_json)
     body = _select_body(args)
     if body is not None and body.template is not None:
@@ -82,8 +93,16 @@ def prepare(args: Request, store: Store, *, websocket: bool = False) -> Prepared
     outgoing = parse_headers(args.header)
     headers, paths = args.capture_header, args.capture_json
     saved_body = None
+    messages: list[str] = []
     if args.saved is not None:
-        template, saved_headers, saved_paths, specs, saved_body = store.load_http(args.saved)
+        if websocket:
+            item = store.load_template(args.saved)
+            if item.messages is None:
+                raise ValidationError("This is an HTTP request. Use run --saved NAME.")
+            template, saved_headers, saved_paths, specs, saved_body, _ = item
+            messages = item.messages
+        else:
+            template, saved_headers, saved_paths, specs, saved_body = store.load_http(args.saved)
         # Discard overridden templates before looking up their variables.
         overridden = {name.lower() for name in outgoing}
         for name, value in parse_headers(specs).items():
@@ -115,4 +134,4 @@ def prepare(args: Request, store: Store, *, websocket: bool = False) -> Prepared
                 "application/json" if body.is_json else "text/plain; charset=utf-8"
             )
     method = "WS" if websocket else ("GET" if body is None else body.method)
-    return Prepared(method, url, resolved_headers, payload if body is not None else None, headers, paths)
+    return Prepared(method, url, resolved_headers, payload if body is not None else None, headers, paths, messages)

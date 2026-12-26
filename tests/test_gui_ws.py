@@ -55,6 +55,35 @@ class GuiWebSocketTest(unittest.TestCase):
     def api(self, action: str, **data: object) -> dict[str, object]:
         return dispatch({"action": action, **data}, self.store)
 
+    def test_saved_connection_with_project_messages(self) -> None:
+        received: list[str | bytes] = []
+
+        def echo(ws: ServerConnection) -> None:
+            assert ws.request is not None
+            self.assertEqual(ws.request.headers["Authorization"], "Bearer synthetic")
+            for text in ws:
+                received.append(text)
+                ws.send(text)
+
+        base = self.start(echo)
+        self.store.create_env("dev")
+        self.store.set_vars({"base": base, "token": "synthetic"}, "dev")
+        self.store.save_message("one", "hello")
+        self.store.save_message("two", "world")
+        fields: dict[str, object] = dict(method="WS", name="graph", url="{base}/graphql",
+                                         headers=["Authorization: Bearer {token}"], messages=["two", "one"])
+        _ = self.api("save", **fields, vars=["token=temporary"], env="dev")
+        self.assertEqual(self.api("state")["methods"], {"graph": "WS"})
+        loaded = self.api("load", name="graph")
+        self.assertEqual(loaded, fields)
+        opened = self.api("ws_open", **loaded, env="dev", timeout=2)
+        self.assertEqual(received, [])
+        _ = self.api("ws_send", session=opened["session"], text=self.store.load_message("two"))
+        self.assertEqual(self.api("ws_poll", session=opened["session"])["messages"], ["world"])
+        _ = self.api("ws_close", session=opened["session"])
+        _ = self.api("delete", name="graph")
+        self.assertEqual(self.store.message_names(), ["one", "two"])
+
     def test_authenticated_welcome_binary_echo_and_close(self) -> None:
         handshakes: list[str] = []
         closed = threading.Event()

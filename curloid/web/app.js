@@ -740,6 +740,8 @@ async function edit(name = "") {
   if (session || busy) return notice("Finish the current request or disconnect first.");
   if ((!$("dirty").hidden || $("draft").value) && !confirm("Discard unsaved request changes and message draft?")) return;
   const item = name ? await api("load", {name}) : {};
+  // The CLI may have linked a new message since this tab loaded the library.
+  if (item.messages?.some(message => !library.messages.includes(message))) await refresh();
   $("draft").value = $("savedMessage").value = "";
   linkedMessages = item.messages || [];
   renderMessages();

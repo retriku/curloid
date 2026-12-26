@@ -50,7 +50,7 @@ def _run(args: Arguments, store: Store) -> None:
             raise TransportError(
                 "WebSocket support requires websockets. Run uv sync --locked and use uv run curloid ws"
             ) from None
-        run_session(url, resolved_headers, args.timeout, store)
+        run_session(url, resolved_headers, args.timeout, store, request.messages)
         return
     if request.payload is None:
         response = get(url, timeout=args.timeout, headers=resolved_headers)
@@ -92,7 +92,9 @@ def main() -> None:
         "ws", allow_abbrev=False, help="Open a WebSocket session",
         epilog="Type text, /send NAME, /list, /headers, /help or /quit. Incoming messages appear immediately.",
     )
-    _ = ws.add_argument("url", metavar="URL", help="ws:// or wss:// URL template")
+    ws_source = ws.add_mutually_exclusive_group(required=True)
+    _ = ws_source.add_argument("url", metavar="URL", nargs="?", help="ws:// or wss:// URL template")
+    _ = ws_source.add_argument("--saved", metavar="NAME", help="Open a saved WebSocket connection")
     for command in (run, ws):
         _ = command.add_argument("--env", metavar="NAME", help="Use this environment for this run only")
         _ = command.add_argument("--var", action="append", default=[], metavar="NAME=VALUE")
@@ -112,6 +114,8 @@ def main() -> None:
     _ = save.add_argument("name", metavar="NAME")
     _ = save.add_argument("url", metavar="URL")
     _ = save.add_argument("--replace", action="store_true", help="Overwrite an existing name")
+    _ = save.add_argument("--message", dest="messages", action="append", default=[], metavar="NAME",
+                          help="Link an existing WebSocket message (repeatable)")
     for command in (run, save, ws):
         _ = command.add_argument(
             "-H", "--header", action="append", default=[], metavar="NAME: VALUE",
@@ -119,8 +123,8 @@ def main() -> None:
         )
     for command in (run, save):
         _ = command.add_argument(
-            "-X", "--method", type=str.upper, choices=("GET", *BODY_METHODS),
-            help="HTTP method (defaults to saved method, GET or POST with a body)",
+            "-X", "--method", type=str.upper, choices=("GET", *BODY_METHODS, "WS") if command is save else ("GET", *BODY_METHODS),
+            help="Request method (use WS when saving a WebSocket base URL variable)",
         )
         bodies = command.add_mutually_exclusive_group()
         _ = bodies.add_argument("-d", "--data", metavar="TEXT", help="Send UTF-8 text with {variables}")

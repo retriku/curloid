@@ -74,6 +74,7 @@
 <nav id="tabs" aria-label="Request settings">
 <button data-page="headers">Headers</button>
 <button data-page="body" hidden>Body</button>
+<button data-page="linked" hidden>Messages</button>
 <button data-page="vars">Variables</button>
 <button data-page="capture">Capture</button>
 <button data-page="settings">Settings</button>
@@ -82,6 +83,11 @@
 <div class="page" id="body" hidden>
 <label>Body type <select id="bodyType"><option value="none">None</option><option value="json">JSON</option><option value="text">Text</option></select></label>
 <textarea spellcheck="false" id="payload" aria-label="Request body" placeholder='{"name":"{name}"}' hidden></textarea>
+</div>
+<div class="page" id="linked" hidden>
+<p class="hint">Select messages for this connection. Leave all unchecked to use the whole project library. Messages are sent only when you click Send.</p>
+<div id="messageChoices"></div>
+<button id="linkNew" class="add" data-icon="plus">New linked message</button>
 </div>
 <div class="page" id="vars" hidden></div>
 <div class="page" id="capture" hidden></div>

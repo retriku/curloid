@@ -53,6 +53,23 @@ class SharingTests(unittest.TestCase):
         self.assertIn("Commit: Update Curloid project", preview)
         self.assertIn("--confirm ", preview)
 
+    def test_ws_roundtrip(self) -> None:
+        a, b, _ = self.projects()
+        a.save_message("init", '{"type":"connection_init"}')
+        a.save("graph", "{base}/graphql", request_headers=["Authorization: Bearer {token}"],
+               ws_messages=["init"])
+        a.set_var("token", "private")
+        approve(a, "push")
+        approve(b, "pull")
+        self.assertEqual(a.load_template("graph"), b.load_template("graph"))
+        self.assertEqual(b.variables(), {})
+        self.assertEqual(b.load_message("init"), '{"type":"connection_init"}')
+        b.delete_message("init")
+        approve(b, "push")
+        approve(a, "pull")
+        self.assertEqual(a.load_template("graph").messages, [])
+        self.assertEqual(sync(a, "status")["state"], "clean")
+
     def test_roundtrip(self) -> None:
         a, b, remote = self.projects()
         self.assertEqual(b.variables(), {})

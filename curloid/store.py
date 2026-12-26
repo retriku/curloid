@@ -4,7 +4,7 @@ import sqlite3
 from collections.abc import Generator, Iterable, Mapping, Sequence
 from contextlib import closing, contextmanager
 from pathlib import Path
-from typing import cast
+from typing import NamedTuple, cast
 
 from .models import BODY_METHODS, PostBody, StorageError, ValidationError
 from .templates import validate_key
@@ -30,6 +30,22 @@ def _check_message(name: str) -> None:
 
 def _column(rows: Iterable[tuple[str]]) -> list[str]:
     return [value for (value,) in rows]
+
+
+class SavedRequest(NamedTuple):
+    url: str
+    captures: list[str]
+    paths: list[str]
+    headers: list[str]
+    body: PostBody | None
+    # None denotes HTTP. An empty list is a WS connection without linked messages.
+    messages: list[str] | None
+
+    @property
+    def method(self) -> str:
+        if self.messages is not None:
+            return "WS"
+        return self.body.method if self.body else "GET"
 
 
 class Store:
@@ -93,6 +109,7 @@ class Store:
         self, name: str, template: str, replace: bool = False, *,
         headers: Sequence[str] = (), paths: Sequence[str] = (),
         request_headers: Sequence[str] = (), post_body: PostBody | None = None,
+        ws_messages: Sequence[str] | None = None,
     ) -> None:
         """Save the original template, overwriting only with explicit consent."""
         _check_name(name)
@@ -108,7 +125,14 @@ class Store:
                 raise StorageError(f"Request {name!r} already exists. Use --replace to overwrite it.")
 
             # Keep all per-request rules in the existing transaction and schema.
-            if headers or paths or request_headers or post_body is not None:
+            if ws_messages is not None:
+                if headers or paths or post_body is not None:
+                    raise StorageError("WebSockets cannot have an HTTP body or captures")
+                if len(set(ws_messages)) != len(ws_messages):
+                    raise StorageError("Duplicate WebSocket message")
+                if ws_messages and not set(ws_messages).issubset(Store.bind(db).message_names()):
+                    raise StorageError("Unknown WebSocket message. Save the message first.")
+            if headers or paths or request_headers or post_body is not None or ws_messages is not None:
                 _ = db.execute(
                     """CREATE TABLE IF NOT EXISTS capture_rules (
                         request TEXT NOT NULL, kind TEXT NOT NULL, assignment TEXT NOT NULL
@@ -116,6 +140,10 @@ class Store:
                 )
             if _has_rules_table(db):
                 _ = db.execute("DELETE FROM capture_rules WHERE request = ?", (name,))
+                if ws_messages is not None:
+                    _ = db.execute("INSERT INTO capture_rules VALUES (?, 'ws', '')", (name,))
+                    _ = db.executemany("INSERT INTO capture_rules VALUES (?, 'ws_message', ?)",
+                                       ((name, message) for message in ws_messages))
                 if post_body is not None:
                     kind = post_body.method.lower()
                     if post_body.template is not None:
@@ -145,6 +173,12 @@ class Store:
     def load_http(
         self, name: str,
     ) -> tuple[str, list[str], list[str], list[str], PostBody | None]:
+        item = self.load_template(name)
+        if item.messages is not None:
+            raise StorageError("This is a WebSocket connection. Use ws --saved NAME.")
+        return item.url, item.captures, item.paths, item.headers, item.body
+
+    def load_template(self, name: str) -> SavedRequest:
         """Read a request in one snapshot. A missing method rule means a legacy GET."""
         _check_name(name)
         with self._connect() as db:
@@ -154,12 +188,13 @@ class Store:
             if not templates:
                 raise StorageError(f"Unknown request {name!r}")
             if not _has_rules_table(db):
-                return templates[0], [], [], [], None
+                return SavedRequest(templates[0], [], [], [], None, None)
             headers: list[str] = []
             paths: list[str] = []
             outgoing: list[str] = []
             groups = {"header": headers, "json": paths, "request_header": outgoing}
             body = None
+            messages: list[str] | None = None
             rows = db.execute(
                 "SELECT kind, assignment FROM capture_rules WHERE request = ? ORDER BY rowid",
                 (name,),
@@ -167,12 +202,18 @@ class Store:
             for kind, value in cast(Iterable[tuple[str, str]], rows):
                 if kind in groups:
                     groups[kind].append(value)
+                elif kind == "ws" and messages is None and not value:
+                    messages = []
+                elif kind == "ws_message" and messages is not None:
+                    messages.append(value)
                 elif kind in _METHOD_RULES and body is None:
                     method, suffix = _METHOD_RULES[kind]
                     body = PostBody(value if suffix else None, is_json=suffix == "_json", method=method)
                 else:
                     raise StorageError("Unknown or conflicting saved request rule")
-            return templates[0], headers, paths, outgoing, body
+            if messages is not None and (body or headers or paths):
+                raise StorageError("Conflicting WebSocket request rules")
+            return SavedRequest(templates[0], headers, paths, outgoing, body, messages)
 
     def names(self) -> list[str]:
         """Return saved names in sorted order."""
@@ -225,6 +266,8 @@ class Store:
         with self._messages() as db:
             if not db.execute("DELETE FROM messages WHERE name = ?", (name,)).rowcount:
                 raise StorageError(f"Unknown message {name!r}")
+            if _has_rules_table(db):
+                _ = db.execute("DELETE FROM capture_rules WHERE kind = 'ws_message' AND assignment = ?", (name,))
 
     @contextmanager
     def _scopes(self) -> Generator[sqlite3.Connection, None, None]:

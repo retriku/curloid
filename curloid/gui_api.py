@@ -48,7 +48,7 @@ def _request(data: Data) -> Request:
     validate_timeout(timeout)
     request = Request(
         url=_text(data, "url"), method=method, env=_environment(data), timeout=timeout,
-        header=_strings(data, "headers"), var=_strings(data, "vars"),
+        header=_strings(data, "headers"), var=_strings(data, "vars"), messages=_strings(data, "messages"),
         data=_text(data, "body") if kind == "text" else None,
         json=_text(data, "body") if kind == "json" else None,
         capture_header=_strings(data, "captureHeaders"), capture_json=_strings(data, "captureJson"),
@@ -115,7 +115,7 @@ def _state(store: Store, project: str | None, projects: Projects | None) -> Data
         "projectId": store.project_id,
         "requests": names, "environments": store.environments(),
         "messages": store.message_names(),
-        "methods": {n: body.method if (body := store.load_http(n)[4]) else "GET" for n in names},
+        "methods": {n: store.load_template(n).method for n in names},
     }
 
 
@@ -218,7 +218,11 @@ def _dispatch(action: str, data: Data, store: Store) -> Data:
     if not isinstance(replace, bool):
         raise ValidationError("Expected a boolean replace flag")
     if action == "load":
-        url, captures, paths, headers, body = store.load_http(name)
+        item = store.load_template(name)
+        if item.messages is not None:
+            return {"name": name, "url": item.url, "method": "WS",
+                    "headers": item.headers, "messages": item.messages}
+        url, captures, paths, headers, body, _ = item
         kind = "none"
         if body is not None and body.template is not None:
             kind = "json" if body.is_json else "text"
@@ -229,8 +233,6 @@ def _dispatch(action: str, data: Data, store: Store) -> Data:
         }
     if action == "save":
         request = _request(data)
-        if request.method == "WS":
-            raise ValidationError("Only HTTP requests can be saved")
         save_request(request, store, name, replace)
     elif action == "delete":
         store.delete(name)

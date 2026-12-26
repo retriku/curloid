@@ -107,7 +107,7 @@ async def _lines() -> AsyncIterator[str]:
         yield buffer.decode(sys.stdin.encoding)
 
 
-async def _send(ws: ClientConnection, store: Store, extra: dict[str, str]) -> None:
+async def _send(ws: ClientConnection, store: Store, extra: dict[str, str], messages: list[str]) -> None:
     async for line in _lines():
         if line == "/quit":
             return
@@ -122,7 +122,7 @@ async def _send(ws: ClientConnection, store: Store, extra: dict[str, str]) -> No
             continue
         try:
             if line == "/list":
-                names = store.message_names()
+                names = messages or store.message_names()
                 _status("\n".join(names) if names else "No saved messages")
                 continue
             if line == "/send" or line.startswith("/send "):
@@ -145,7 +145,7 @@ async def _receive(ws: ClientConnection) -> None:
             print("base64:" + base64.b64encode(message).decode("ascii"), flush=True)
 
 
-async def _session(url: str, headers: dict[str, str], timeout: float, store: Store) -> None:
+async def _session(url: str, headers: dict[str, str], timeout: float, store: Store, messages: list[str]) -> None:
     # Disable protocol logging to avoid exposing handshake headers or frame contents.
     logger = logging.Logger("curloid.ws")
     logger.disabled = True
@@ -155,7 +155,7 @@ async def _session(url: str, headers: dict[str, str], timeout: float, store: Sto
         close_timeout=timeout, logger=logger,
     ) as ws:
         _status("WebSocket connected. Type /help for commands.")
-        sender = asyncio.create_task(_send(ws, store, extra))
+        sender = asyncio.create_task(_send(ws, store, extra, messages))
         receiver = asyncio.create_task(_receive(ws))
         try:
             done, _ = await asyncio.wait((sender, receiver), return_when=asyncio.FIRST_COMPLETED)
@@ -169,10 +169,11 @@ async def _session(url: str, headers: dict[str, str], timeout: float, store: Sto
             _ = await asyncio.gather(sender, receiver, return_exceptions=True)
 
 
-def run_session(url: str, headers: dict[str, str], timeout: float, store: Store) -> None:
+def run_session(url: str, headers: dict[str, str], timeout: float, store: Store,
+                messages: list[str] | None = None) -> None:
     """Connect directly with the library's verified TLS defaults for wss."""
     try:
-        asyncio.run(_session(url, headers, timeout, store))
+        asyncio.run(_session(url, headers, timeout, store, messages or []))
     except (KeyboardInterrupt, ConnectionClosedOK):
         pass
     except (OSError, ValueError, WebSocketException, EOFError, OverflowError):

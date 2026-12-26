@@ -1,11 +1,14 @@
 # Curloid development
 
-Use Python 3.11 or newer. Install optional Brotli decoding with `python -m pip install -r requirements-br.txt` to include Brotli tests. Install the optional WebSocket dependency with `python -m pip install -r requirements-ws.txt` for live sessions and their tests. Run these commands from the repository root.
+Run these commands from the repository root with [uv](https://docs.astral.sh/uv/getting-started/installation/).
 
 ```sh
-python -m curloid --help
-python -m unittest discover
+uv sync --locked
+uv run curloid --help
+uv run python -m unittest discover
 ```
+
+Use `uv add` or `uv remove` to change dependencies and commit both `pyproject.toml` and `uv.lock`. For Zed, open the repository root after syncing. BasedPyright uses the project's `.venv`.
 
 Issue #1 provides help and interface stubs. The CLI reports an error for unfinished commands. Each module owner adds unit tests alongside the implementation.
 
@@ -29,4 +32,4 @@ Issue #1 provides help and interface stubs. The CLI reports an error for unfinis
 
 ## Browser interface
 
-Run `python3 -m curloid --db "$(mktemp -d)/demo.db" gui` for an isolated workspace. The browser assets in `curloid/web` need no build step. Keep all remote response content as text and all variable resolution in Python. Use `curloid.requests` for shared CLI and GUI preparation. Run the suite with the optional WebSocket dependency installed to include the loopback session tests.
+Run `uv run curloid --db "$(mktemp -d)/demo.db" gui` for an isolated workspace. The browser assets in `curloid/web` need no build step. Keep all remote response content as text and all variable resolution in Python. Use `curloid.requests` for shared CLI and GUI preparation.

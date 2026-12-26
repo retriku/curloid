@@ -4,22 +4,26 @@ Curloid is a Python tool with a [local browser interface](#browser-interface) an
 
 ## Quickstart
 
-Use Python 3.11 or newer. Basic HTTP commands and saved messages use only the standard library. Brotli response decoding is optional. Live WebSocket sessions require one optional package. Run these commands in a POSIX shell.
+Install [uv](https://docs.astral.sh/uv/getting-started/installation/) and Git. From a POSIX shell, run
 
 ```sh
 git clone https://github.com/retriku/curloid.git
 cd curloid
-python3 -m curloid run --help
+uv sync --locked
+uv run curloid --help
+uv run curloid gui
 ```
+
+uv manages Python 3.11 or newer and installs Curloid, WebSockets and Brotli in `.venv`. Run commands from the checkout without activating the environment. The existing `uv run python -m curloid` entry point also works. Project data stays in `~/.curloid`.
 
 ## Projects
 
 Put `--project NAME` before the command to select a project for that invocation. Each project has its own SQLite database for saved requests, environments, global and environment variables, captured values and WebSocket messages. The CLI and GUI share data when they use the same project.
 
 ```sh
-python3 -m curloid --project billing save users 'https://example.com/users'
-python3 -m curloid --project billing list
-python3 -m curloid --project billing gui
+uv run curloid --project billing save users 'https://example.com/users'
+uv run curloid --project billing list
+uv run curloid --project billing gui
 ```
 
 ### Switch projects in the GUI
@@ -28,7 +32,7 @@ Use **Project** in the header to open an existing project. Choose **＋ New proj
 
 Each tab remembers its selection across reloads. Opening the launch URL in a fresh tab starts with the project selected on the command line. Switching clears the editor, response, search and temporary values, and selects **Global** in the destination. Save edits first or cancel the discard prompt to keep working. Wait for running requests to finish and disconnect live WebSockets before switching.
 
-Sessions opened with a custom database file stay on that file. To use the dropdown, start with `python3 -m curloid --project curloid_project gui` or another project name.
+Sessions opened with a custom database file stay on that file. To use the dropdown, start with `uv run curloid --project curloid_project gui` or another project name.
 
 - The default project is `curloid_project`. It uses the existing `~/.curloid/requests.sqlite3`, so no migration is needed.
 - Other projects use `~/.curloid/projects/<name>.sqlite3`. Curloid creates the database on first access. Names are case-insensitive and stored in lowercase. Use 1–64 ASCII letters, digits, underscores or hyphens. The first character cannot be a hyphen.
@@ -56,21 +60,21 @@ Install Git 2.29 or newer and configure your Git author name and email globally.
 The CLI works the same way. Each change prints a preview. Review it, then repeat **that command** with the printed `--confirm TOKEN` before proceeding. A changed preview needs a new confirmation.
 
 ```sh
-python3 -m curloid --project billing git share git@github.com:team/billing.git -m "Share billing"
+uv run curloid --project billing git share git@github.com:team/billing.git -m "Share billing"
 # On another machine, using the same repository
-python3 -m curloid --project team git join git@github.com:team/billing.git
-python3 -m curloid --project team git status
-python3 -m curloid --project team git history
-python3 -m curloid --project team git diff
+uv run curloid --project team git join git@github.com:team/billing.git
+uv run curloid --project team git status
+uv run curloid --project team git history
+uv run curloid --project team git diff
 # After saving local changes
-python3 -m curloid --project team git push -m "Update billing requests"
+uv run curloid --project team git push -m "Update billing requests"
 # Back on the first machine
-python3 -m curloid --project billing git pull
+uv run curloid --project billing git pull
 ```
 
 **Privacy.** Git stores canonical JSON in `curloid.json`, `requests/`, `messages/` and `environments/`. Use Curloid to edit these files. Each machine keeps SQLite, variable values, captured tokens and unreferenced keys local. Placeholders and capture rules travel with templates. Replace hardcoded credentials with variables. Curloid rejects common literal authentication headers and credential query parameters. Review all literals including bodies, messages and commit text for secrets before publishing. Check incoming destinations and headers before running requests that use local credentials. Imports never run requests. An environment with private values cannot be removed by a pull until you move or unset those values.
 
-**Conflicts.** If both sides changed, compare local to remote with `git diff` through Curloid. Choose one entire version. Use `git push --resolve local` to publish local files as a new commit, retaining earlier history. Use `git pull --resolve remote` to replace local edits. Curloid keeps one local conflict backup. Run `python3 -m curloid --project billing git restore` to preview swapping it with the current saved templates. There is no automatic merge.
+**Conflicts.** If both sides changed, compare local to remote with `git diff` through Curloid. Choose one entire version. Use `git push --resolve local` to publish local files as a new commit, retaining earlier history. Use `git pull --resolve remote` to replace local edits. Curloid keeps one local conflict backup. Run `uv run curloid --project billing git restore` to preview swapping it with the current saved templates. There is no automatic merge.
 
 **Offline use.** Continue saving locally until you reconnect. Use `git unlink` through Curloid to disconnect even offline. Join again if your saved templates match the remote exactly. Renaming a local project preserves its link. Deleting it also deletes its local backup. Neither action changes the remote. Custom database paths do not support sharing.
 
@@ -81,7 +85,7 @@ Use **Color theme** at the right of the header to choose **System**, **Light** o
 From the checkout, run
 
 ```sh
-python3 -m curloid gui
+uv run curloid gui
 ```
 
 Curloid opens your browser and prints a private loopback URL. Keep the terminal running. Use `gui --no-browser` to open the printed link yourself, or `gui --port 8765` to choose a port. Keep the full URL private because it grants access to the running session. Press **Ctrl+C** in the terminal to stop the server. Closing the tab alone leaves the server running.
@@ -90,16 +94,16 @@ Curloid opens your browser and prints a private loopback URL. Keep the terminal 
 2. Enter `{baseUrl}/users` and click the eye to preview the resolved URL. **Variables** supplies temporary overrides. **Headers** accepts values such as `Bearer {token}` for `Authorization`.
 3. Choose **GET**, **POST**, **PUT**, **PATCH** or **DELETE**. For every method except GET, choose JSON, text or no body under **Body**. **Capture** stores a response header or JSONPath such as `$.token` in the active scope on success.
 4. Click **Send** (Ctrl/Cmd+Enter) to contact the server. Inspect the status, time, size, body, raw text and response headers. **Save** (Ctrl/Cmd+S) adds an HTTP template to the searchable sidebar. The CLI and GUI share saved data. Reload the page after CLI changes.
-5. For [WebSockets](#live-websocket-sessions), install the optional package in the Python environment running the GUI. Select **WS**, enter a WebSocket URL and click **Connect**. Use **+** beside **Messages** to save text or JSON. Select a message or type one, click **Send**, and watch incoming messages until you disconnect. Binary frames appear as base64.
+5. For [WebSockets](#live-websocket-sessions), select **WS**, enter a WebSocket URL and click **Connect**. Use **+** beside **Messages** to save text or JSON. Select a message or type one, click **Send**, and watch incoming messages until you disconnect. Binary frames appear as base64.
 
-Both interfaces honor `CURLOID_DB` and `--db` (for example, `python3 -m curloid --db demo.sqlite3 gui`). Stored values and templates are plain text. The GUI hides stored variable values in lists, but previews and responses can expose secrets. Browser submissions are limited to 8 MiB including the JSON envelope. The GUI displays responses as UTF-8 text with replacement for invalid bytes.
+Both interfaces honor `CURLOID_DB` and `--db` (for example, `uv run curloid --db demo.sqlite3 gui`). Stored values and templates are plain text. The GUI hides stored variable values in lists, but previews and responses can expose secrets. Browser submissions are limited to 8 MiB including the JSON envelope. The GUI displays responses as UTF-8 text with replacement for invalid bytes.
 
 ## CLI examples
 
 Preview the URL locally. The `--dry-run` flag prevents any network request.
 
 ```sh
-python3 -m curloid run 'https://example.com/users/{id}?q={term}' \
+uv run curloid run 'https://example.com/users/{id}?q={term}' \
   --var 'id=a/b' --var 'term=tea & cake' --dry-run
 ```
 
@@ -112,8 +116,8 @@ To try a saved request, use a temporary database in a subshell. Your regular sav
 ```sh
 (
   export CURLOID_DB="$(mktemp -d)/requests.sqlite3"
-  python3 -m curloid save user 'https://api.example.com/users/{id}?lang={lang}'
-  python3 -m curloid run --saved user --var id=42 --var lang=en --dry-run
+  uv run curloid save user 'https://api.example.com/users/{id}?lang={lang}'
+  uv run curloid run --saved user --var id=42 --var lang=en --dry-run
 )
 ```
 
@@ -121,26 +125,18 @@ The preview prints `https://api.example.com/users/42?lang=en`. Your shell may re
 
 ## Live WebSocket sessions
 
-From the repository root, install the WebSocket client in a virtual environment. Activate the environment again when opening a new terminal.
-
-```sh
-python3 -m venv .venv
-. .venv/bin/activate
-python3 -m pip install -r requirements-ws.txt
-```
-
 Save messages once. Text and JSON are sent literally, including braces. Messages have their own names, separate from saved HTTP requests.
 
 ```sh
-python3 -m curloid message save subscribe '{"action":"subscribe","channel":"updates"}'
-python3 -m curloid message save unsubscribe '{"action":"unsubscribe","channel":"updates"}'
-python3 -m curloid message list
+uv run curloid message save subscribe '{"action":"subscribe","channel":"updates"}'
+uv run curloid message save unsubscribe '{"action":"unsubscribe","channel":"updates"}'
+uv run curloid message list
 ```
 
 Open your server's URL. For a local demo, start the echo server below in another terminal first.
 
 ```sh
-python3 -m curloid ws ws://127.0.0.1:8765
+uv run curloid ws ws://127.0.0.1:8765
 ```
 
 Type these lines one at a time in the open session. Each send uses the same connection. Incoming messages appear even while Curloid waits for your next command.
@@ -155,14 +151,14 @@ hello
 
 Use `/help` for commands. Plain lines send one text message each. Incoming text goes to stdout and incoming binary messages appear as `base64:` followed by their encoded data. Status and command feedback go to stderr. Keep stdin open to continue receiving. EOF, Ctrl+C and `/quit` close the session.
 
-To edit a message, repeat `message save` with `--replace`. Remove it with `python3 -m curloid message delete subscribe`. Curloid reads the latest saved text on each `/send`. Messages persist in plaintext, so avoid storing credentials in them.
+To edit a message, repeat `message save` with `--replace`. Remove it with `uv run curloid message delete subscribe`. Curloid reads the latest saved text on each `/send`. Messages persist in plaintext, so avoid storing credentials in them.
 
 ### Local echo server
 
-In the repository root with the virtual environment active, run this example and leave it open. It sends a welcome message and echoes each payload. Stop it with Ctrl+C.
+From the repository root, run this example and leave it open. It sends a welcome message and echoes each payload. Stop it with Ctrl+C.
 
 ```sh
-python3 - <<'PYTHON'
+uv run python - <<'PYTHON'
 from websockets.sync.server import serve
 
 def echo(connection):
@@ -180,8 +176,8 @@ PYTHON
 For an existing `dev` environment with a captured `token`, set a WebSocket base URL and use the token in a handshake header. Replace the example host with a trusted endpoint. Use `wss://` for real credentials.
 
 ```sh
-python3 -m curloid var set wsBase=wss://example.org --env dev
-python3 -m curloid ws '{wsBase}/events' --env dev -H 'Authorization: Bearer {token}' --dry-run
+uv run curloid var set wsBase=wss://example.org --env dev
+uv run curloid ws '{wsBase}/events' --env dev -H 'Authorization: Bearer {token}' --dry-run
 ```
 
 Remove `--dry-run` to connect. URL and header variables use the same precedence as HTTP requests. The preview shows only the URL. Opening and closing the connection use a 10-second timeout by default, configurable with `--timeout`. The open session can stay idle. Connections are direct, verify TLS for `wss://` and reject redirects. Curloid manages `Connection`, `Upgrade` and `Sec-WebSocket-*` headers.
@@ -191,13 +187,13 @@ Remove `--dry-run` to connect. URL and header variables use the same precedence 
 Try it against a disposable local server. In a separate terminal, serve an empty directory on loopback.
 
 ```sh
-python3 -m http.server 8000 --bind 127.0.0.1 --directory "$(mktemp -d)"
+uv run python -m http.server 8000 --bind 127.0.0.1 --directory "$(mktemp -d)"
 ```
 
 From the Curloid checkout, omit `--dry-run` to send the request. You should see `HTTP 200` and an HTML directory listing. Stop the server with Ctrl+C.
 
 ```sh
-python3 -m curloid run 'http://127.0.0.1:8000/?q={term}' \
+uv run curloid run 'http://127.0.0.1:8000/?q={term}' \
   --var 'term=tea & cake' --timeout 5
 ```
 
@@ -206,18 +202,18 @@ python3 -m curloid run 'http://127.0.0.1:8000/?q={term}' \
 Use `--json` for JSON, `--data` (or `-d`) for UTF-8 text, or `-X POST` for an empty POST. A body selects POST automatically. Replace the example URL with your API endpoint before sending.
 
 ```sh
-python3 -m curloid run 'https://api.example.com/users' --json '{"name":"Ada"}'
-python3 -m curloid run 'https://api.example.com/notes' -d 'Hello from Curloid'
-python3 -m curloid run 'https://api.example.com/refresh' -X POST
+uv run curloid run 'https://api.example.com/users' --json '{"name":"Ada"}'
+uv run curloid run 'https://api.example.com/notes' -d 'Hello from Curloid'
+uv run curloid run 'https://api.example.com/refresh' -X POST
 ```
 
 Save a POST with placeholders and reuse it across environments. This example assumes `baseUrl` is set in `dev` and your server returns a JSON object with an `id` field.
 
 ```sh
-python3 -m curloid save createUser '{baseUrl}/users' \
+uv run curloid save createUser '{baseUrl}/users' \
   --json '{"name":"{name}","active":true}' \
   --capture-json 'userId=$.id'
-python3 -m curloid run --saved createUser --env dev --var 'name=Ada' --dry-run
+uv run curloid run --saved createUser --env dev --var 'name=Ada' --dry-run
 ```
 
 The preview validates the body and prints only the URL. Remove `--dry-run` to send the request and capture `userId` in `dev`. Add `-H 'Authorization: Bearer {token}'` to use a captured token.
@@ -232,10 +228,10 @@ The preview validates the body and prints only the URL. Remove `--dry-run` to se
 Use the method dropdown beside the URL or pass `-X` (also `--method`) to `run` or `save`. These examples preview the request without contacting a server. Replace the URL and remove `--dry-run` when you intend to send it.
 
 ```sh
-python3 -m curloid run -X PUT 'https://api.example.com/users/42' --json '{"name":"Ada","active":true}' --dry-run
-python3 -m curloid save rename 'https://api.example.com/users/{id}' -X PATCH --json '{"name":"{name}"}'
-python3 -m curloid run --saved rename --var id=42 --var name=Grace --dry-run
-python3 -m curloid run -X DELETE 'https://api.example.com/users/42' --dry-run
+uv run curloid run -X PUT 'https://api.example.com/users/42' --json '{"name":"Ada","active":true}' --dry-run
+uv run curloid save rename 'https://api.example.com/users/{id}' -X PATCH --json '{"name":"{name}"}'
+uv run curloid run --saved rename --var id=42 --var name=Grace --dry-run
+uv run curloid run -X DELETE 'https://api.example.com/users/42' --dry-run
 ```
 
 All three methods support headers, variables, response captures and optional text or JSON bodies. Leave DELETE bodyless unless the API requires a payload. Sending HTTP DELETE contacts the server. The trash button and `curloid delete NAME` only remove a saved template locally.
@@ -249,12 +245,12 @@ Save the template once and supply new values each time. Saving validates the tem
 ```sh
 (
   export CURLOID_DB="$(mktemp -d)/requests.sqlite3"
-  python3 -m curloid save user 'https://example.com/users/{id}?q={term}'
-  python3 -m curloid list
-  python3 -m curloid run --saved user --var id=42 --var 'term=tea & cake' --dry-run
-  python3 -m curloid save user 'https://example.com/users/{id}' --replace
-  python3 -m curloid run --saved user --var id=73 --dry-run
-  python3 -m curloid delete user
+  uv run curloid save user 'https://example.com/users/{id}?q={term}'
+  uv run curloid list
+  uv run curloid run --saved user --var id=42 --var 'term=tea & cake' --dry-run
+  uv run curloid save user 'https://example.com/users/{id}' --replace
+  uv run curloid run --saved user --var id=73 --dry-run
+  uv run curloid delete user
 )
 ```
 
@@ -277,18 +273,18 @@ Try this in an isolated database. Each preview uses the same saved URL.
 ```sh
 (
   export CURLOID_DB="$(mktemp -d)/requests.sqlite3"
-  python3 -m curloid env create dev
-  python3 -m curloid env create stage
-  python3 -m curloid var set lang=en
-  python3 -m curloid var set lang=fr --env dev
-  python3 -m curloid save search 'https://example.com/search?lang={lang}'
-  python3 -m curloid run --saved search --env stage --dry-run
-  python3 -m curloid run --saved search --env dev --dry-run
-  python3 -m curloid run --saved search --env dev --var lang=de --dry-run
-  python3 -m curloid run --saved search --env dev --dry-run
-  python3 -m curloid var unset lang --env dev
-  python3 -m curloid run --saved search --env dev --dry-run
-  python3 -m curloid env delete dev
+  uv run curloid env create dev
+  uv run curloid env create stage
+  uv run curloid var set lang=en
+  uv run curloid var set lang=fr --env dev
+  uv run curloid save search 'https://example.com/search?lang={lang}'
+  uv run curloid run --saved search --env stage --dry-run
+  uv run curloid run --saved search --env dev --dry-run
+  uv run curloid run --saved search --env dev --var lang=de --dry-run
+  uv run curloid run --saved search --env dev --dry-run
+  uv run curloid var unset lang --env dev
+  uv run curloid run --saved search --env dev --dry-run
+  uv run curloid env delete dev
 )
 ```
 
@@ -305,13 +301,13 @@ Use a single leading variable when the scheme, host, port or path prefix changes
 ```sh
 (
   export CURLOID_DB="$(mktemp -d)/requests.sqlite3"
-  python3 -m curloid env create dev
-  python3 -m curloid env create prod
-  python3 -m curloid var set baseUrl=http://localhost:8080 --env dev
-  python3 -m curloid var set baseUrl=https://api.example.com --env prod
-  python3 -m curloid save users '{baseUrl}/users'
-  python3 -m curloid run --saved users --env dev --dry-run
-  python3 -m curloid run --saved users --env prod --dry-run
+  uv run curloid env create dev
+  uv run curloid env create prod
+  uv run curloid var set baseUrl=http://localhost:8080 --env dev
+  uv run curloid var set baseUrl=https://api.example.com --env prod
+  uv run curloid save users '{baseUrl}/users'
+  uv run curloid run --saved users --env dev --dry-run
+  uv run curloid run --saved users --env prod --dry-run
 )
 ```
 
@@ -325,7 +321,7 @@ https://api.example.com/users
 Any valid variable name works. For example, the following direct preview prints `https://example.org/v1/users/a%2Fb`. Curloid keeps the path prefix and joins the paths with one slash.
 
 ```sh
-python3 -m curloid run '{root}/users/{id}' --var root=https://example.org/v1/ --var 'id=a/b' --dry-run
+uv run curloid run '{root}/users/{id}' --var root=https://example.org/v1/ --var 'id=a/b' --dry-run
 ```
 
 Use the base alone (`{root}`) or follow it with a path or query (`{root}?q={term}`). Set the base to an absolute HTTP or HTTPS URL with an optional port and path prefix. Leave credentials, queries, fragments and nested placeholders out of the base value. The usual precedence applies to the base and to every other variable.
@@ -337,17 +333,17 @@ Put `{Host}` in the URL and store a host for each environment. These previews us
 ```sh
 (
   export CURLOID_DB="$(mktemp -d)/requests.sqlite3"
-  python3 -m curloid env create dev
-  python3 -m curloid env create prod
-  python3 -m curloid var set Host=example.org
-  python3 -m curloid var set Host=localhost --env dev
-  python3 -m curloid var set Host=api.example.org --env prod
-  python3 -m curloid save user 'https://{Host}:8443/users/{id}'
-  python3 -m curloid run --saved user --var id=42 --dry-run
-  python3 -m curloid run --saved user --var id=42 --env dev --dry-run
-  python3 -m curloid run --saved user --var id=42 --env prod --dry-run
-  python3 -m curloid run --saved user --var id=42 --env prod --var 'Host=[::1]' --dry-run
-  python3 -m curloid run --saved user --var id=42 --env prod --dry-run
+  uv run curloid env create dev
+  uv run curloid env create prod
+  uv run curloid var set Host=example.org
+  uv run curloid var set Host=localhost --env dev
+  uv run curloid var set Host=api.example.org --env prod
+  uv run curloid save user 'https://{Host}:8443/users/{id}'
+  uv run curloid run --saved user --var id=42 --dry-run
+  uv run curloid run --saved user --var id=42 --env dev --dry-run
+  uv run curloid run --saved user --var id=42 --env prod --dry-run
+  uv run curloid run --saved user --var id=42 --env prod --var 'Host=[::1]' --dry-run
+  uv run curloid run --saved user --var id=42 --env prod --dry-run
 )
 ```
 
@@ -364,17 +360,17 @@ Save one base URL and choose all three parts with `--env`. These commands use a 
 ```sh
 (
   export CURLOID_DB="$(mktemp -d)/requests.sqlite3"
-  python3 -m curloid save base '{scheme}://{host}:{port}'
-  python3 -m curloid env create dev
-  python3 -m curloid var set scheme=http --env dev
-  python3 -m curloid var set host=localhost --env dev
-  python3 -m curloid var set port=8080 --env dev
-  python3 -m curloid env create prod
-  python3 -m curloid var set scheme=https --env prod
-  python3 -m curloid var set host=api.example.com --env prod
-  python3 -m curloid var set port= --env prod
-  python3 -m curloid run --saved base --env dev --dry-run
-  python3 -m curloid run --saved base --env prod --dry-run
+  uv run curloid save base '{scheme}://{host}:{port}'
+  uv run curloid env create dev
+  uv run curloid var set scheme=http --env dev
+  uv run curloid var set host=localhost --env dev
+  uv run curloid var set port=8080 --env dev
+  uv run curloid env create prod
+  uv run curloid var set scheme=https --env prod
+  uv run curloid var set host=api.example.com --env prod
+  uv run curloid var set port= --env prod
+  uv run curloid run --saved base --env dev --dry-run
+  uv run curloid run --saved base --env prod --dry-run
 )
 ```
 
@@ -402,18 +398,18 @@ You can also vary just the scheme in `{scheme}://example.org` or just the port i
 Suppose your development API returns an `X-Request-ID` header and a JSON body like `{"users":[{"id":42}]}`. With `baseUrl` configured in `dev`, save the extraction rules with your request, then reuse the results.
 
 ```sh
-python3 -m curloid save lookup '{baseUrl}/users' \
+uv run curloid save lookup '{baseUrl}/users' \
   --capture-header requestId=X-Request-ID \
   --capture-json 'userId=$.users[0].id'
 
-python3 -m curloid run --saved lookup --env dev
-python3 -m curloid run '{baseUrl}/users/{userId}?ref={requestId}' --env dev --dry-run
+uv run curloid run --saved lookup --env dev
+uv run curloid run '{baseUrl}/users/{userId}?ref={requestId}' --env dev --dry-run
 ```
 
 With a request ID of `abc` and a base URL of `http://localhost:8080`, the preview prints `http://localhost:8080/users/42?ref=abc`. Running `lookup` again refreshes both values. To capture just once, pass the flags to `run` instead.
 
 ```sh
-python3 -m curloid run '{baseUrl}/users' --env dev --capture-json 'firstId=$.users[0].id'
+uv run curloid run '{baseUrl}/users' --env dev --capture-json 'firstId=$.users[0].id'
 ```
 
 - Repeat either flag to capture multiple variables. Rules on `run --saved` supplement the saved rules for that run. Each target name must be unique. Using `save --replace` replaces the URL and all rules. Deleting a request removes its rules. Previously captured variables remain until changed or unset.
@@ -427,19 +423,19 @@ python3 -m curloid run '{baseUrl}/users' --env dev --capture-json 'firstId=$.use
 If `token` is already set in `dev`, use it directly in an outgoing header.
 
 ```sh
-python3 -m curloid run '{baseUrl}/users' --env dev -H 'Authorization: Bearer {token}'
+uv run curloid run '{baseUrl}/users' --env dev -H 'Authorization: Bearer {token}'
 ```
 
 For a reusable workflow, suppose your development API returns a 2xx response with an `access_token` field from a GET to `/session` without redirecting. Adjust the endpoint and JSONPath to match your API. These commands assume you have already set `baseUrl` in `dev`.
 
 ```sh
-python3 -m curloid save session '{baseUrl}/session' --capture-json 'token=$.access_token'
-python3 -m curloid save privateUsers '{baseUrl}/users' \
+uv run curloid save session '{baseUrl}/session' --capture-json 'token=$.access_token'
+uv run curloid save privateUsers '{baseUrl}/users' \
   --header 'Authorization: Bearer {token}' \
   --header 'Accept: application/json'
 
-python3 -m curloid run --saved session --env dev > /dev/null &&
-  python3 -m curloid run --saved privateUsers --env dev
+uv run curloid run --saved session --env dev > /dev/null &&
+  uv run curloid run --saved privateUsers --env dev
 ```
 
 If the server returns the raw token in a response header, use `--capture-header token=X-Access-Token` in place of `--capture-json`. Run the session request again to refresh the token. A failed capture leaves the previous value in place. A redirect also skips capture but exits with status 0, so `&&` can still send an older token. If the endpoint may redirect, run the commands separately and confirm a 2xx status and a successful exit before sending the second request.
@@ -450,14 +446,6 @@ If the server returns the raw token in a response header, use `--capture-header 
 - Captures and literal saved headers are stored in plaintext. Keep tokens out of URLs and command arguments, use environment-specific values and verify the destination before sending. Use HTTPS for real tokens. Redirecting the session response to `/dev/null` keeps the response body out of the terminal.
 
 ## Compressed HTTP responses
-
-For Brotli support, run these commands from the checkout and use the same environment for the CLI and GUI.
-
-```sh
-python3 -m venv .venv
-. .venv/bin/activate
-python -m pip install -r requirements-br.txt
-```
 
 With Brotli installed, Curloid sends `Accept-Encoding: gzip, br, deflate` by default. Otherwise it sends `gzip, deflate`. A saved or explicit header overrides the default. For example, use `-H 'Accept-Encoding: identity'` to request an uncompressed response.
 
@@ -475,4 +463,4 @@ Curloid writes the response body to stdout and the HTTP status to stderr, so you
 
 ## Development
 
-Run `python3 -m unittest discover -v` from the repository root. Tests use local servers and require loopback access. Install `requirements-ws.txt` to include live WebSocket tests. See [CONTRIBUTING.md](CONTRIBUTING.md) for module interfaces.
+Run `uv run python -m unittest discover -v` from the repository root. Tests use local servers and require loopback access. See [CONTRIBUTING.md](CONTRIBUTING.md) for module interfaces.

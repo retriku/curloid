@@ -54,7 +54,7 @@ class Sessions:
             from websockets.sync.client import connect
             from websockets.exceptions import WebSocketException
         except ImportError:
-            raise TransportError("Install requirements-ws.txt and restart the GUI to use WebSockets.") from None
+            raise TransportError("Run uv sync --locked and restart with uv run curloid gui to use WebSockets.") from None
         logger = logging.Logger("curloid.gui_ws")
         logger.disabled = True
         try:

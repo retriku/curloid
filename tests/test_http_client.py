@@ -1,3 +1,5 @@
+import gzip
+import zlib
 import ssl
 import subprocess
 import sys
@@ -8,6 +10,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from typing import ClassVar
 from unittest.mock import Mock, patch
 
+from curloid.compression import accept_encoding, decode_body
 from curloid.http_client import get, post
 from curloid.models import TransportError, ValidationError
 from tests._typing import override
@@ -24,6 +27,13 @@ class Handler(BaseHTTPRequestHandler):
     def do_GET(self):
         assert isinstance(self.server, RecordingServer)
         self.server.paths.append(self.path)
+        if self.path == "/compressed":
+            self.send_response(200)
+            self.send_header("X-Accept", "|".join(self.headers.get_all("Accept-Encoding", [])))
+            self.send_header("Content-Encoding", "GZip")
+            self.end_headers()
+            _ = self.wfile.write(gzip.compress(b"hello"))
+            return
         if self.path == "/slow":
             time.sleep(0.2)
             return
@@ -67,6 +77,18 @@ class TransportTest(unittest.TestCase):
         thread.start()
         cls.addClassCleanup(thread.join)
         cls.addClassCleanup(server.shutdown)
+
+    def test_compression_negotiation_and_cli(self):
+        url = self.base + "/compressed"
+        result = get(url)
+        self.assertIn(("X-Accept", accept_encoding()), result.headers)
+        self.assertIn(("Content-Encoding", "GZip"), result.headers)
+        self.assertEqual(result.body_bytes, b"hello")
+        override = get(url, headers={"accept-encoding": "gzip"})
+        self.assertIn(("X-Accept", "gzip"), override.headers)
+        cli = subprocess.run([sys.executable, "-m", "curloid", "run", url],
+                             capture_output=True, check=True, timeout=5)
+        self.assertEqual(cli.stdout, b"hello")
 
     def test_exact_target(self):
         path = "/users/a%2Fb?q=tea%20%26%20cake&q=2"
@@ -126,6 +148,39 @@ class TransportTest(unittest.TestCase):
             capture_output=True, check=True, timeout=5,
         )
         self.assertEqual(len(self.server.paths), before)
+
+
+class CompressionTest(unittest.TestCase):
+    def test_deflate_and_stacked_encodings(self):
+        headers = (("content-encoding", "identity, gzip"), ("Content-Encoding", "deflate"))
+        data = gzip.compress(b"hello")
+        for bits in (15, -15):
+            self.assertEqual(decode_body(zlib.compress(data, wbits=bits), headers), b"hello")
+        self.assertEqual(decode_body(b"", headers), b"")
+
+    @unittest.skipUnless("br" in accept_encoding(), "Install requirements-br.txt")
+    def test_brotli(self):
+        self.assertEqual(accept_encoding(), "gzip, br, deflate")
+        encoded = bytes.fromhex("0b028068656c6c6f03")
+        headers = (("Content-Encoding", "br"),)
+        self.assertEqual(decode_body(encoded, headers), b"hello")
+        with self.assertRaises(TransportError):
+            _ = decode_body(encoded[:-1], headers)
+
+    def test_without_brotli(self):
+        with patch("curloid.compression._brotli", None):
+            self.assertEqual(accept_encoding(), "gzip, deflate")
+            with self.assertRaisesRegex(TransportError, "requirements-br"):
+                _ = decode_body(b"data", (("Content-Encoding", "br"),))
+
+    def test_invalid_and_oversized(self):
+        for coding in ("gzip", "deflate", "unknown"):
+            with self.assertRaises(TransportError):
+                _ = decode_body(b"invalid", (("Content-Encoding", coding),))
+        with patch("curloid.compression._LIMIT", 4):
+            for coding, data in (("gzip", gzip.compress(b"hello")), ("deflate", zlib.compress(b"hello"))):
+                with self.assertRaisesRegex(TransportError, "exceeds"):
+                    _ = decode_body(data, (("Content-Encoding", coding),))
 
 
 class IPv6Test(unittest.TestCase):

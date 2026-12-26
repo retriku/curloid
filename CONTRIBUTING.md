@@ -1,6 +1,6 @@
 # Curloid development
 
-Use Python 3.11 or newer. HTTP and storage use the standard library. Install the optional WebSocket dependency with `python -m pip install -r requirements-ws.txt` for live sessions and their tests. Run these commands from the repository root.
+Use Python 3.11 or newer. Install optional Brotli decoding with `python -m pip install -r requirements-br.txt` to include Brotli tests. Install the optional WebSocket dependency with `python -m pip install -r requirements-ws.txt` for live sessions and their tests. Run these commands from the repository root.
 
 ```sh
 python -m curloid --help

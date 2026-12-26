@@ -1,6 +1,7 @@
 import unittest
 from unittest.mock import MagicMock, patch
 
+from curloid.compression import accept_encoding
 from curloid.headers import header_keys, parse_headers, resolve_headers
 from curloid.http_client import get
 from curloid.models import ValidationError
@@ -79,5 +80,8 @@ class HeaderTransportTest(unittest.TestCase):
         })
         fields = {"Authorization": "Bearer test+a/b=", "X-Static": "a:b"}
         result = get("https://example.org/a%2Fb", headers=fields)
-        request.assert_called_once_with("GET", "/a%2Fb", headers=fields)
+        self.assertNotIn("Accept-Encoding", fields)
+        request.assert_called_once_with(
+            "GET", "/a%2Fb", headers={**fields, "Accept-Encoding": accept_encoding()}
+        )
         self.assertEqual(result.status, 302)

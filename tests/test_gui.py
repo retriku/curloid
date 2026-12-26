@@ -1,5 +1,6 @@
 """Loopback HTTP boundary and browser/CLI interoperability."""
 
+import gzip
 import json
 import os
 import signal
@@ -38,10 +39,11 @@ class Endpoint(BaseHTTPRequestHandler):
         data = self.rfile.read(int(self.headers["Content-Length"]))
         self.server.calls.append((self.path, self.headers["X-Test"], data))
         self.send_response(422 if self.path.startswith("/bad") else 201)
+        self.send_header("content-encoding", "gzip")
         self.send_header("X-Id", "a")
         self.send_header("X-Id", "b")
         self.end_headers()
-        _ = self.wfile.write(b'{"id":42}')
+        _ = self.wfile.write(gzip.compress(b'{"id":42}'))
 
     @override
     def log_message(self, format: str, *args: object) -> None:
@@ -237,6 +239,7 @@ class GuiTest(unittest.TestCase):
         assert isinstance(result["headers"], list)
         self.assertGreaterEqual(result["elapsed_ms"], 0)
         self.assertEqual(result["size"], len(result["body"].encode()))
+        self.assertEqual(result["headers"][-3], ["content-encoding", "gzip"])
         self.assertEqual(result["headers"][-2:], [["X-Id", "a"], ["X-Id", "b"]])
         self.assertEqual(self.api("vars", env="dev"), {"keys": ["answer", "first", "item"]})
         self.assertEqual(self.store.variables("dev")["first"], "a")

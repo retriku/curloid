@@ -200,6 +200,12 @@ def _dispatch(action: str, data: Data, store: Store) -> Data:
         return sessions.dispatch(data, store)
     if action == "vars":
         return {"keys": list(store.variables(_environment(data)))}
+    if action == "var_get":
+        key = _text(data, "key")
+        values = store.variables(_environment(data))
+        if key not in values:
+            raise ValidationError("Variable not found in this scope")
+        return {"value": values[key]}
     if action == "var_set":
         store.set_var(_text(data, "key"), _text(data, "value"), _environment(data))
         return {}

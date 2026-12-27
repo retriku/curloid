@@ -10,25 +10,26 @@ uv run python -m unittest discover
 
 Use `uv add` or `uv remove` to change dependencies and commit both `pyproject.toml` and `uv.lock`. For Zed, open the repository root after syncing. BasedPyright uses the project's `.venv`.
 
-Issue #1 provides help and interface stubs. The CLI reports an error for unfinished commands. Each module owner adds unit tests alongside the implementation.
+## Where to start
 
-| Owner | Issues | Responsibility |
-| --- | --- | --- |
-| A | #1, #5 | CLI entry point, shared models, smoke tests and command dispatch |
-| B | #2 | URL templates in `curloid/templates.py` |
-| C | #3 | GET requests in `curloid/http_client.py` |
-| D | #4 | SQLite persistence in `curloid/store.py` |
-| E | #6 | End-to-end tests and README quickstart |
+Read the [architecture guide](ARCHITECTURE.md) for request preparation, WebSocket sessions, capture rules and project storage. The [README](README.md) covers the public CLI and browser workflows. Update both guides when a change affects those workflows or the underlying design.
 
-## Shared interfaces
+## Focused checks
 
-- `templates.validate(template)` checks an HTTP(S) template offline. It returns None on success. `templates.resolve(template, values)` validates and encodes substitutions in path segments and query values. Both raise `ValidationError` on invalid input.
-- `http_client.get(url, timeout=10, *, headers=None)` takes a resolved URL, a timeout in seconds and optional resolved request headers. Return `Response(status, body_bytes, headers)` even for HTTP errors. Reject unsupported schemes with `ValidationError` and report network failures with `TransportError`.
-- `http_client.post(url, body, timeout=10, *, headers=None)` sends UTF-8 bytes from `body.resolve_body`. `Store.load_http(name)` includes the optional POST body alongside the URL, captures and request headers. A missing POST rule selects GET.
-- `Store(path)` takes a database filename. `save(name, template, replace=False)` stores the original template. `load(name)` returns it, `names()` returns sorted names and `delete(name)` removes one entry. Report blank names, unintended overwrites, missing entries and database failures with `StorageError`.
-- `capture.validate_captures(headers, paths)` checks rules before sending. `capture.extract(response, headers, paths)` returns a variable dictionary or raises `CaptureError`. The CLI calls `Store.set_vars(values, env)` once per successful capture group. `Store.load_with_rules(name)` returns the URL and both rule lists.
-- `Store.load_request(name)` also returns outgoing header templates. Parse them with `headers.parse_headers` and resolve them at run time with `headers.resolve_headers`.
-- These errors inherit from `CurloidError` in `curloid/models.py`. The CLI handles these failures and presents their messages on stderr.
+Run these commands from the checkout. Tests use disposable storage and local servers. Allow loopback connections and install Git to run the sharing tests.
+
+```sh
+# CLI and GUI WebSocket sessions
+uv run python -m unittest tests.test_ws_cli tests.test_ws_session tests.test_gui_ws
+
+# Request templates, HTTP transport and captures
+uv run python -m unittest tests.test_templates tests.test_headers tests.test_body tests.test_http_client tests.test_capture
+
+# Project storage and Git sharing
+uv run python -m unittest tests.test_store tests.test_gui_projects tests.test_revision tests.test_sharing tests.test_git_remote
+```
+
+Before submitting, run the full suite with `uv run --locked python -W error -m unittest discover` and check the diff with `git diff --check`. If Node.js is available, `node --check curloid/web/app.js` checks browser script syntax.
 
 ## Browser interface
 

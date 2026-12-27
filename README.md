@@ -1,6 +1,12 @@
 # Curloid
 
-Curloid is a Python tool with a [local browser interface](#browser-interface) and a CLI for HTTP GET, [POST](#send-a-post-request), [PUT, PATCH and DELETE](#send-put-patch-and-delete-requests) requests and [live WebSocket sessions](#live-websocket-sessions). Put variables in a URL once, then change their values at the command line. Curloid encodes path and query values so a slash in a user ID stays inside one path segment and an ampersand in a search term stays inside one query value.
+Curloid is a local HTTP and WebSocket client. Save a request once, switch between development and production, and reuse a value from one response in another request or a WebSocket message. The CLI and browser interface use the same project database.
+
+- **Get started** with the [browser interface](#browser-interface) or [CLI examples](#cli-examples).
+- **Send HTTP requests** with [GET](#send-a-get-request), [POST](#send-a-post-request), [PUT, PATCH or DELETE](#send-put-patch-and-delete-requests).
+- **Reuse a login** in an [HTTP header](#send-a-captured-token-in-a-request-header) or a [WebSocket message](#use-an-http-token-in-a-websocket-message).
+- **Organize your work** with [projects](#projects), [environments](#use-global-and-environment-defaults) and [Git sharing](#share-a-project-with-git).
+- **Explore the code** in the [architecture guide](ARCHITECTURE.md) and [contributor guide](CONTRIBUTING.md).
 
 ## Quickstart
 
@@ -11,8 +17,10 @@ git clone https://github.com/retriku/curloid.git
 cd curloid
 uv sync --locked
 uv run curloid --help
-uv run curloid gui
+uv run curloid run 'https://example.com/users/{id}' --var 'id=a/b' --dry-run
 ```
+
+The last command prints `https://example.com/users/a%2Fb` without contacting the server. To open the same project in a browser, run `uv run curloid gui`. Leave the terminal running until you finish.
 
 uv manages Python 3.11 or newer and installs Curloid, WebSockets and Brotli in `.venv`. Run commands from the checkout without activating the environment. The existing `uv run python -m curloid` entry point also works. Project data stays in `~/.curloid`.
 
@@ -94,7 +102,8 @@ Curloid opens your browser and prints a private loopback URL. Keep the terminal 
 2. Enter `{baseUrl}/users` and click the eye to preview the resolved URL. **Variables** supplies temporary overrides. **Headers** accepts values such as `Bearer {token}` for `Authorization`.
 3. Choose **GET**, **POST**, **PUT**, **PATCH** or **DELETE**. For every method except GET, choose JSON, text or no body under **Body**. **Capture** stores a response header or JSONPath such as `$.token` in the active scope on success.
 4. Click **Send** (Ctrl/Cmd+Enter) to contact the server. Inspect the status, time, size, body, raw text and response headers. **Save** (Ctrl/Cmd+S) adds an HTTP template to the searchable sidebar. The CLI and GUI share saved data. Reload the page after CLI changes.
-5. For [WebSockets](#live-websocket-sessions), select **WS**, enter a WebSocket URL and click **Connect**. Use **+** beside **Messages** to save text or JSON. Select a message or type one, click **Send**, and watch incoming messages until you disconnect. Binary frames appear as base64.
+5. For [WebSockets](#live-websocket-sessions), select **WS**, enter a URL and add handshake headers. Open **Messages** to link existing messages or create one. Click **Save → Save connection** to keep the setup under **Saved requests**.
+6. Reopen the connection, choose the environment and click **Connect**. Select a saved message and click **Send** to resolve its variables. With no message selected, typed text is sent literally. Incoming binary frames appear as base64.
 
 Both interfaces honor `CURLOID_DB` and `--db` (for example, `uv run curloid --db demo.sqlite3 gui`). Stored values and templates are plain text. In **Manage variables**, choose Global or an environment. **Show** reveals one stored value and **Hide** conceals it. **Edit** fills in the current value for that scope. Previews and responses can also expose secrets. Browser submissions are limited to 8 MiB including the JSON envelope. The GUI displays responses as UTF-8 text with replacement for invalid bytes.
 
@@ -155,25 +164,35 @@ To edit a message, repeat `message save` with `--replace`. Remove it with `uv ru
 
 ### Use an HTTP token in a WebSocket message
 
-In **Capture** on the HTTP request, save JSONPath `$.access_token` as `token`. Send the HTTP request and confirm the capture succeeded. In the same project and environment, save this message as `init-auth` and link it to your WebSocket connection. Adjust the payload field name to match your server.
+Suppose your login returns `{"access_token":"…"}` and your GraphQL server expects a bearer token in `connection_init`. Use the same project and environment for both steps. Match the payload field name and token prefix to your server.
+
+1. Open the HTTP login request. In **Capture**, save JSONPath `$.access_token` as `token`. Send the request and check that it returned 2xx with no capture error. A failed capture leaves the previous token in place.
+2. Click **New request**, select **WS** and enter your trusted `wss://` endpoint. Under **Headers**, set `Sec-WebSocket-Protocol` to `graphql-transport-ws`.
+3. Choose **Messages → New linked message**, name it `init-auth` and save the JSON below. Save the connection too.
+4. Click **Connect**, select **init-auth** and click **Send**. Wait for `connection_ack` before subscribing. The editor and outgoing log show the template. The server receives the resolved message and may echo it back.
 
 ```json
 {"type":"connection_init","payload":{"Authorization":"Bearer {token}"}}
 ```
 
-Connect, choose **init-auth** and click **Send**. The editor and outgoing log show the template. The server receives the resolved message and may echo it back, so use a trusted destination over WSS.
-
-For the CLI, replace the example URLs and use an existing environment.
+For the CLI, start with an existing `dev` environment and replace both example URLs. Adapt the login method and headers to your API. Check the HTTP status and capture result before opening the socket.
 
 ```sh
 uv run curloid run https://api.example.org/session --env dev --capture-json 'token=$.access_token' > /dev/null
+```
+
+```sh
 uv run curloid message save init-auth '{"type":"connection_init","payload":{"Authorization":"Bearer {token}"}}'
-uv run curloid ws wss://api.example.org/graphql --env dev -H 'Sec-WebSocket-Protocol: graphql-transport-ws'
+uv run curloid save graphql-auth wss://api.example.org/graphql \
+  -H 'Sec-WebSocket-Protocol: graphql-transport-ws' --message init-auth
+uv run curloid ws --saved graphql-auth --env dev
 ```
 
 Type `/send init-auth` in the session. Each send reads the latest values. Temporary overrides take priority over environment values, then globals. Missing variables block the send and leave the socket open. Curloid escapes substitutions inside valid JSON string values and leaves keys unchanged. Other messages use plain text substitution.
 
-This applies to existing saved messages too. In GraphQL queries, write `subscription { status }` with spaces because `{status}` denotes a variable. Edits to a selected GUI message also use substitution. For literal text, clear the selection before typing or type directly in the CLI.
+**When a token changes**, the next predefined message uses the updated value unless a temporary override takes precedence. Reconnect to refresh a handshake header. If your server permits only one `connection_init` per connection, reconnect before sending another one.
+
+Curloid also expands placeholders in existing saved messages. In GraphQL queries, write `subscription { status }` with spaces because `{status}` denotes a variable. Edits to a selected GUI message also use substitution. For literal text, clear the selection before typing or type directly in the CLI.
 
 ### Save and reopen a WebSocket connection
 
@@ -209,6 +228,19 @@ with serve(echo, "127.0.0.1", 8765) as server:
     server.serve_forever()
 PYTHON
 ```
+
+In a second terminal, try a saved message in an isolated database. Use sample values only because this server echoes the whole message.
+
+```sh
+(
+  export CURLOID_DB="$(mktemp -d)/demo.sqlite3"
+  uv run curloid message save greet 'Hello, {name}!'
+  uv run curloid save echo ws://127.0.0.1:8765 --message greet
+  uv run curloid ws --saved echo --var name=Curloid
+)
+```
+
+After `Welcome`, type `/send greet`. Expect `Hello, Curloid!`. Type `/quit` to close the session.
 
 ### Authenticated WebSocket connections
 
@@ -436,9 +468,9 @@ You can also vary just the scheme in `{scheme}://example.org` or just the port i
 
 ## URL variables
 
-- Use an absolute HTTP or HTTPS URL. Use placeholders for the scheme, host, port, path or query values. Keep query keys and fragments fixed.
+- Use an absolute URL with `http://` or `https://` for HTTP and `ws://` or `wss://` for WebSockets. Use placeholders for the scheme, host, port, path or query values. Keep query keys and HTTP fragments fixed. WebSocket URLs cannot contain fragments.
 - Start names with an ASCII letter or underscore. Subsequent characters may also include digits and hyphens.
-- Supply each override once with `--var 'name=value'`, even for repeated placeholders. Duplicate or unexpected overrides produce errors. Unrelated stored values are ignored.
+- Supply each override once with `--var 'name=value'`, even for repeated placeholders. Duplicate overrides produce errors. HTTP rejects unused overrides. WebSockets allow overrides used only by predefined messages. Unrelated stored values are ignored.
 - Pass raw values. Existing percent escapes in the template stay intact. Quote the template so your shell preserves braces and ampersands.
 - Avoid secrets in URLs. Previews and shell history can reveal them. Embedded credentials are rejected.
 
@@ -512,4 +544,4 @@ Curloid writes the response body to stdout and the HTTP status to stderr, so you
 
 ## Development
 
-Run `uv run python -m unittest discover -v` from the repository root. Tests use local servers and require loopback access. See [CONTRIBUTING.md](CONTRIBUTING.md) for module interfaces.
+Run `uv run python -m unittest discover -v` from the repository root. Tests use local servers and require loopback access. See the [request and session flows](ARCHITECTURE.md) and [focused test commands](CONTRIBUTING.md).

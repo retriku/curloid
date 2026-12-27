@@ -14,7 +14,8 @@ from unittest.mock import patch
 
 from curloid.gui_api import dispatch
 from curloid.gui_ws import Sessions
-from curloid.models import TransportError
+from curloid.models import Response as HTTPResponse
+from curloid.models import TransportError, ValidationError
 from curloid.store import Store
 
 if TYPE_CHECKING:
@@ -83,6 +84,39 @@ class GuiWebSocketTest(unittest.TestCase):
         _ = self.api("ws_close", session=opened["session"])
         _ = self.api("delete", name="graph")
         self.assertEqual(self.store.message_names(), ["one", "two"])
+
+    def test_predefined_message_uses_fresh_http_capture_and_session_overrides(self) -> None:
+        received: list[str | bytes] = []
+
+        def acknowledge(ws: ServerConnection) -> None:
+            for message in ws:
+                received.append(message)
+                ws.send("ack")
+
+        template = '{"type":"connection_init","payload":{"auth":"Bearer {token}","id":"{id}"}}'
+        _ = self.api("message_save", name="init", text=template)
+        _ = self.api("env_create", name="dev")
+        _ = self.api("var_set", key="id", value="default", env="dev")
+        opened = self.api("ws_open", method="WS", url=self.start(acknowledge),
+                          env="dev", vars=["id=temporary"], timeout=2)
+        draft = self.api("message_load", name="init")
+        with self.assertRaisesRegex(ValidationError, "token"):
+            _ = self.api("ws_send", **opened, **draft, template=True)
+        # A second tab captures a token while this connection remains open.
+        with patch("curloid.gui_api.get", return_value=HTTPResponse(200, b'{"value":"test\\"token"}')):
+            result = self.api("send", url="https://example.org/login", env="dev", captureJson=["token=$.value"])
+        self.assertNotIn("capture_error", result)
+        self.assertEqual(self.api("ws_send", **opened, **draft, template=True), {"sent": True})
+        self.assertEqual(self.api("ws_poll", **opened)["messages"], ["ack"])
+        self.assertEqual(received, [
+            '{"type":"connection_init","payload":{"auth":"Bearer test\\"token","id":"temporary"}}'
+        ])
+        self.assertEqual(self.api("message_load", name="init"), {"text": template})
+        # The same text typed manually must not expose a stored variable.
+        _ = self.api("ws_send", **opened, text=template)
+        self.assertEqual(self.api("ws_poll", **opened)["messages"], ["ack"])
+        self.assertEqual(received[-1], template)
+        _ = self.api("ws_close", **opened)
 
     def test_authenticated_welcome_binary_echo_and_close(self) -> None:
         handshakes: list[str] = []

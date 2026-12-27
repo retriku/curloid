@@ -67,7 +67,8 @@ def _run(action: str, request: Request, store: Store) -> Data:
         raise ValidationError("Method does not match the selected action")
     if websocket:
         from .gui_ws import sessions
-        return sessions.open(prepared.url, prepared.headers, request.timeout, store.path)
+        return sessions.open(prepared.url, prepared.headers, request.timeout, store.path,
+                             env=request.env, overrides=request.var)
 
     start = perf_counter()
     if prepared.payload is None:

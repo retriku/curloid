@@ -13,11 +13,12 @@ from collections.abc import AsyncIterator
 from websockets.asyncio.client import ClientConnection, connect
 from websockets.exceptions import ConnectionClosedOK, WebSocketException
 
-from .models import StorageError, TransportError
+from .models import StorageError, TransportError, ValidationError
 from .store import Store
 from .ws_headers import automatic_headers, handshake
+from .ws_message import render_message
 
-_HELP = "/send NAME  send a saved message | /headers  show automatic headers | /list  list names | /help  help | /quit  disconnect"
+_HELP = "/send NAME  send a saved message with {variables} | /headers  show automatic headers | /list  list names | /help  help | /quit  disconnect"
 
 
 class _DirectConnect(connect):
@@ -107,7 +108,8 @@ async def _lines() -> AsyncIterator[str]:
         yield buffer.decode(sys.stdin.encoding)
 
 
-async def _send(ws: ClientConnection, store: Store, extra: dict[str, str], messages: list[str]) -> None:
+async def _send(ws: ClientConnection, store: Store, extra: dict[str, str], messages: list[str],
+                env: str | None, overrides: list[str]) -> None:
     async for line in _lines():
         if line == "/quit":
             return
@@ -130,7 +132,10 @@ async def _send(ws: ClientConnection, store: Store, extra: dict[str, str], messa
                 if not name:
                     _status("Usage: /send NAME")
                     continue
-                line = store.load_message(name)
+                line = render_message(store.load_message(name), store, env, overrides)
+        except ValidationError as error:
+            _status(str(error))
+            continue
         except StorageError:
             _status("Unknown message or unavailable storage. Check /list.")
             continue
@@ -145,7 +150,8 @@ async def _receive(ws: ClientConnection) -> None:
             print("base64:" + base64.b64encode(message).decode("ascii"), flush=True)
 
 
-async def _session(url: str, headers: dict[str, str], timeout: float, store: Store, messages: list[str]) -> None:
+async def _session(url: str, headers: dict[str, str], timeout: float, store: Store, messages: list[str],
+                   env: str | None, overrides: list[str]) -> None:
     # Disable protocol logging to avoid exposing handshake headers or frame contents.
     logger = logging.Logger("curloid.ws")
     logger.disabled = True
@@ -155,7 +161,7 @@ async def _session(url: str, headers: dict[str, str], timeout: float, store: Sto
         close_timeout=timeout, logger=logger,
     ) as ws:
         _status("WebSocket connected. Type /help for commands.")
-        sender = asyncio.create_task(_send(ws, store, extra, messages))
+        sender = asyncio.create_task(_send(ws, store, extra, messages, env, overrides))
         receiver = asyncio.create_task(_receive(ws))
         try:
             done, _ = await asyncio.wait((sender, receiver), return_when=asyncio.FIRST_COMPLETED)
@@ -170,10 +176,11 @@ async def _session(url: str, headers: dict[str, str], timeout: float, store: Sto
 
 
 def run_session(url: str, headers: dict[str, str], timeout: float, store: Store,
-                messages: list[str] | None = None) -> None:
+                messages: list[str] | None = None, *, env: str | None = None,
+                overrides: list[str] | None = None) -> None:
     """Connect directly with the library's verified TLS defaults for wss."""
     try:
-        asyncio.run(_session(url, headers, timeout, store, messages or []))
+        asyncio.run(_session(url, headers, timeout, store, messages or [], env, overrides or []))
     except (KeyboardInterrupt, ConnectionClosedOK):
         pass
     except (OSError, ValueError, WebSocketException, EOFError, OverflowError):

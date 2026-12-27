@@ -71,6 +71,15 @@ class WebSocketCLI(unittest.TestCase):
         _ = self.cli("save", "bad", "ws://localhost", "--data", "no", status=2)
         _ = self.cli("save", "bad", "ws://localhost", "-H", "Upgrade: websocket", status=2)
 
+    def test_message_only_override(self) -> None:
+        result = self.cli("ws", "ws://localhost", "--var", "token=synthetic", "--dry-run")
+        self.assertEqual(result.stdout, b"ws://localhost\n")
+        self.assertEqual(result.stderr, b"")
+        for value in ("bad name=secret", "bad", "=secret"):
+            _ = self.cli("ws", "ws://localhost", "--var", value, "--dry-run", status=2)
+        _ = self.cli("ws", "ws://localhost", "--var", "x=a", "--var", "x=b", "--dry-run", status=2)
+        _ = self.cli("run", "http://localhost", "--var", "x=a", "--dry-run", status=2)
+
     def test_protocol_preview(self) -> None:
         _ = self.cli("ws", "ws://localhost", "-H", "sec-websocket-protocol: {protocol}, chat",
                      "--var", "protocol=graphql-transport-ws", "--dry-run")

@@ -125,7 +125,7 @@ The preview prints `https://api.example.com/users/42?lang=en`. Your shell may re
 
 ## Live WebSocket sessions
 
-Save messages once. Text and JSON are sent literally, including braces. Messages have their own names, separate from saved requests and connections.
+Save messages once. Predefined messages can use `{variables}` in plain text and JSON string values. Messages have their own names, separate from saved requests and connections.
 
 ```sh
 uv run curloid message save subscribe '{"action":"subscribe","channel":"updates"}'
@@ -152,6 +152,28 @@ hello
 Use `/help` for commands. Plain lines send one text message each. Incoming text goes to stdout and incoming binary messages appear as `base64:` followed by their encoded data. Status and command feedback go to stderr. Keep stdin open to continue receiving. EOF, Ctrl+C and `/quit` close the session.
 
 To edit a message, repeat `message save` with `--replace`. Remove it with `uv run curloid message delete subscribe`. Curloid reads the latest saved text on each `/send`. Messages persist in plaintext, so avoid storing credentials in them.
+
+### Use an HTTP token in a WebSocket message
+
+In **Capture** on the HTTP request, save JSONPath `$.access_token` as `token`. Send the HTTP request and confirm the capture succeeded. In the same project and environment, save this message as `init-auth` and link it to your WebSocket connection. Adjust the payload field name to match your server.
+
+```json
+{"type":"connection_init","payload":{"Authorization":"Bearer {token}"}}
+```
+
+Connect, choose **init-auth** and click **Send**. The editor and outgoing log show the template. The server receives the resolved message and may echo it back, so use a trusted destination over WSS.
+
+For the CLI, replace the example URLs and use an existing environment.
+
+```sh
+uv run curloid run https://api.example.org/session --env dev --capture-json 'token=$.access_token' > /dev/null
+uv run curloid message save init-auth '{"type":"connection_init","payload":{"Authorization":"Bearer {token}"}}'
+uv run curloid ws wss://api.example.org/graphql --env dev -H 'Sec-WebSocket-Protocol: graphql-transport-ws'
+```
+
+Type `/send init-auth` in the session. Each send reads the latest values. Temporary overrides take priority over environment values, then globals. Missing variables block the send and leave the socket open. Curloid escapes substitutions inside valid JSON string values and leaves keys unchanged. Other messages use plain text substitution.
+
+This applies to existing saved messages too. In GraphQL queries, write `subscription { status }` with spaces because `{status}` denotes a variable. Edits to a selected GUI message also use substitution. For literal text, clear the selection before typing or type directly in the CLI.
 
 ### Save and reopen a WebSocket connection
 

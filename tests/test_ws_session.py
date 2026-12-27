@@ -86,6 +86,48 @@ class SessionTest(unittest.TestCase):
         self.assertIn(b"Unknown message", err)
         self.assertEqual(received, ['{"x": 1}', "  padded  ", '{"a":  2}', ""])
 
+    def test_predefined_message_variables(self) -> None:
+        store = Store(self.db)
+        store.create_env("dev")
+        store.set_vars({"token": "global", "client": "global-only", "scope": "global"})
+        store.set_vars({"token": 'quote"\n\\{client}', "scope": "dev"}, "dev")
+        template = '{"type":"connection_init", "payload":{"Authorization":"Bearer {token}","{key}":"{client}"}}'
+        store.save_message("init", template)
+        store.save_message("verify", "{scope} {token} {extra}")
+        store.save_message("missing", "{scope} {missing}")
+        received: list[str | bytes] = []
+
+        def collect(ws: ServerConnection) -> None:
+            for frame in ws:
+                received.append(frame)
+                if len(received) == 1:
+                    store.set_var("token", "updated", "dev")
+                    ws.send("ready")
+
+        client = """
+import sys
+from curloid.__main__ import main
+sys.argv = ["curloid", "--db", sys.argv[2], "ws", sys.argv[1], "--env", "dev",
+            "--var", "scope=temporary", "--var", "extra=a=b"]
+main()
+"""
+        proc = self.start(collect, client=client)
+        assert proc.stdin is not None and proc.stdout is not None
+        _ = proc.stdin.write(b"/send init\n")
+        proc.stdin.flush()
+        self.assertEqual(proc.stdout.readline(), b"ready\n")
+        out, err = proc.communicate(b"/send missing\n/send verify\n{token}\n/quit\n", timeout=8)
+        self.assertEqual(proc.returncode, 0, err)
+        self.assertEqual(out, b"")
+        self.assertIn(b"Missing variables: missing", err)
+        self.assertNotIn(b"updated", err)
+        self.assertNotIn(b"temporary", err)
+        self.assertEqual(received, [
+            r'{"type":"connection_init", "payload":{"Authorization":"Bearer quote\"\n\\{client}","{key}":"global-only"}}',
+            "temporary updated a=b", "{token}",
+        ])
+        self.assertEqual(store.load_message("init"), template)
+
     def test_eof_sends_last_line(self) -> None:
         received: list[str | bytes] = []
         proc = self.start(lambda ws: received.extend(ws))

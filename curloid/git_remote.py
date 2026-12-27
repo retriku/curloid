@@ -11,7 +11,7 @@ from .revision import MAX_FILES, MAX_FILE_BYTES, MAX_TOTAL_BYTES
 
 _HOST = r"[a-zA-Z0-9][a-zA-Z0-9._-]*"
 _REPO = r"[a-zA-Z0-9_.-]+(?:/[a-zA-Z0-9_.-]+)*/?"
-_FILE = re.compile(r"curloid\.json|(?:requests|messages|environments)/[a-zA-Z0-9_-]{1,100}\.json")
+_FILE = re.compile(r"curloid\.json|variables/global\.json|(?:requests|messages|environments)/[a-zA-Z0-9_-]{1,100}\.json")
 _SHA = re.compile(r"[0-9a-f]{40}")
 _MAIN = "refs/heads/main"
 # Preserve these root files as Git objects. They never enter a project revision.

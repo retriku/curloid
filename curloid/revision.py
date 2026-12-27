@@ -1,4 +1,4 @@
-"""Portable, deterministic project files. Variable values never enter this format."""
+"""Portable, deterministic project files. Only explicit initial values enter this format."""
 
 import hashlib
 import json
@@ -12,7 +12,7 @@ from .capture import validate_captures
 from .headers import parse_headers
 from .models import BODY_METHODS, PostBody, ValidationError
 from .store import Store
-from .templates import validate as validate_url
+from .templates import validate as validate_url, validate_key
 from .ws_headers import validate_ws_headers
 
 Files = dict[str, str]
@@ -104,10 +104,22 @@ def _check_request(record: _Record) -> None:
             raise ValidationError("Replace literal URL credentials with variable placeholders")
 
 
+def _initials(record: _Record) -> dict[str, str]:
+    if "initial" not in record:
+        return {}
+    raw = record["initial"]
+    if not isinstance(raw, dict) or not raw:
+        raise ValidationError("Expected a nonempty map of shared initial values")
+    values = cast(_Record, raw)
+    for key in values:
+        validate_key(key)
+    return {key: _text(values, key) for key in values}
+
+
 def _records(files: Files) -> dict[str, list[_Record]]:
     if len(files) > MAX_FILES or files.get(_MANIFEST) != _VERSION:
         raise ValidationError("Missing or unsupported curloid.json, or too many shared files")
-    groups: dict[str, list[_Record]] = {"requests": [], "messages": [], "environments": []}
+    groups: dict[str, list[_Record]] = {"requests": [], "messages": [], "environments": [], "variables": []}
     size = 0
     try:
         for path, content in files.items():
@@ -131,8 +143,14 @@ def _records(files: Files) -> dict[str, list[_Record]]:
                 if record.keys() != {"name", "body"} or name != name.strip():
                     raise ValidationError("Invalid shared message")
                 _ = _text(record, "body")
-            elif record.keys() != {"name"} or name != name.strip():
-                raise ValidationError("Invalid shared environment")
+            elif group == "variables":
+                if name != "global" or record.keys() != {"name", "initial"}:
+                    raise ValidationError("Invalid global variables file")
+                _ = _initials(record)
+            else:
+                if record.keys() not in ({"name"}, {"name", "initial"}) or name != name.strip():
+                    raise ValidationError("Invalid shared environment")
+                _ = _initials(record)
             # Exact encoding rejects duplicate JSON keys and ensures that
             # immediately exporting an imported project produces no changes.
             if _encode(record) != content:
@@ -157,11 +175,12 @@ def validate(files: Files) -> None:
 def warnings(files: Files) -> list[str]:
     """Explain the limits of secret detection without echoing any content."""
     groups = _records(files)
-    if not groups["requests"] and not groups["messages"]:
+    shared = bool(groups["variables"]) or any("initial" in row for row in groups["environments"])
+    if not shared and not groups["requests"] and not groups["messages"]:
         return []
     return [
         "Review literal URLs, headers, bodies and messages for secrets before publishing. "
-        + "Only stored variable values are automatically excluded. "
+        + "Initial values are shared in plaintext. Local overrides and response captures stay private. "
         + "Check destinations before sending requests that use local credentials."
     ]
 
@@ -189,8 +208,20 @@ def export(db: sqlite3.Connection) -> Files:
         })
     for name in store.message_names():
         files[_path("messages", name)] = _encode({"name": name, "body": store.load_message(name)})
-    for name in store.environments():
-        files[_path("environments", name)] = _encode({"name": name})
+    environments = store.environments()
+    # Read only the public table, never effective defaults or captured values.
+    by_scope: dict[str, dict[str, str]] = {}
+    for scope, key, value in cast(list[tuple[str, str, str]], db.execute(
+        "SELECT scope, key, value FROM initial_variables"
+    ).fetchall()):
+        by_scope.setdefault(scope, {})[key] = value
+    if "" in by_scope:
+        files["variables/global.json"] = _encode({"name": "global", "initial": by_scope[""]})
+    for name in environments:
+        record: _Record = {"name": name}
+        if name in by_scope:
+            record["initial"] = by_scope[name]
+        files[_path("environments", name)] = _encode(record)
     validate(files)
     return dict(sorted(files.items()))
 
@@ -211,6 +242,15 @@ def apply(db: sqlite3.Connection, files: Files) -> None:
         store.delete_env(name)
     for name in incoming - current:
         store.create_env(name)
+    # Pull and restore replace just the shared layer, including removals.
+    _ = db.execute("DELETE FROM initial_variables")
+    for group in ("variables", "environments"):
+        for record in groups[group]:
+            scope = "" if group == "variables" else _text(record, "name")
+            _ = db.executemany(
+                "INSERT INTO initial_variables(scope, key, value) VALUES (?, ?, ?)",
+                ((scope, key, value) for key, value in _initials(record).items()),
+            )
     for name in store.names():
         store.delete(name)
     for name in store.message_names():

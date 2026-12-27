@@ -82,7 +82,7 @@ uv run curloid --project team git push -m "Update billing requests"
 uv run curloid --project billing git pull
 ```
 
-**Privacy.** Git stores canonical JSON in `curloid.json`, `requests/`, `messages/` and `environments/`. Use Curloid to edit these files. Each machine keeps SQLite, variable values, captured tokens and unreferenced keys local. Placeholders and capture rules travel with templates. Replace hardcoded credentials with variables. Curloid rejects common literal authentication headers and credential query parameters. Review all literals including bodies, messages and commit text for secrets before publishing. Check incoming destinations and headers before running requests that use local credentials. Imports never run requests. An environment with private values cannot be removed by a pull until you move or unset those values.
+**Privacy.** Git stores canonical JSON in `curloid.json`, `requests/`, `messages/`, `environments/` and `variables/global.json`. Use Curloid to edit these files. Git includes environment names and [shared initial values](#share-initial-values). SQLite, local overrides and response captures stay on each machine. Placeholders and capture rules travel with templates. Replace hardcoded credentials with variables. Curloid rejects common literal authentication headers and credential query parameters. Review all literals including bodies, messages and commit text for secrets before publishing. Check incoming destinations and headers before running requests that use local credentials. Imports never run requests. An environment with private values cannot be removed by a pull until you move or unset those values.
 
 **Conflicts.** If both sides changed, compare local to remote with `git diff` through Curloid. Choose one entire version. Use `git push --resolve local` to publish local files as a new commit, retaining earlier history. Use `git pull --resolve remote` to replace local edits. Curloid keeps one local conflict backup. Run `uv run curloid --project billing git restore` to preview swapping it with the current saved templates. There is no automatic merge.
 
@@ -211,7 +211,7 @@ uv run curloid ws --saved graph --var token=example --dry-run
 
 Set your own endpoint and token before connecting with `uv run curloid ws --saved graph`. Type `/list` to see linked messages and `/send init` to send the latest saved text. Repeat `--message NAME` to link more messages. With no links, the picker and `/list` show all project messages. A literal `ws://` or `wss://` URL implies WS on save. Use `-X WS` for a variable base URL. Use `--replace` to overwrite a template, `list` to find it and `delete NAME` to remove it.
 
-Message edits affect every connection that links to that name. Deleting a message unlinks it everywhere. Deleting a connection keeps the messages. Git sharing includes connection templates and message text. Keep credentials in variables and use placeholders in headers. Update older clients before sharing saved WebSocket connections.
+Message edits affect every connection that links to that name. Deleting a message unlinks it everywhere. Deleting a connection keeps the messages. Git sharing includes connection templates and message text. Keep credentials in local variables and use placeholders in headers. Update older clients before sharing saved WebSocket connections.
 
 ### Local echo server
 
@@ -349,6 +349,8 @@ A global default applies to every run that needs that variable. Select an enviro
 2. A value saved in the selected environment
 3. A global value
 
+Within each scope, local edits and response captures take priority over shared initial values.
+
 An empty value counts as an override. For example, `--var lang=` sends an empty language value. An unknown environment or a missing value stops the request before it reaches the server.
 
 Try this in an isolated database. Each preview uses the same saved URL.
@@ -376,6 +378,23 @@ The five previews end in `lang=en`, `lang=fr`, `lang=de`, `lang=fr` and `lang=en
 Use `env list` to see environments. Use `var list` for global names or `var list --env dev` for names stored in dev. Listings omit values. Setting a key again updates only that scope. Deleting an environment removes its variables and keeps other environments, globals and saved requests. To remove the global default, use `var unset lang`.
 
 Avoid storing secrets. The database is plaintext and your shell history may retain arguments to both `var set` and `--var`.
+
+### Share initial values
+
+In **Manage variables**, choose **Global** or an environment, switch to **Shared initial values**, enter a name and a safe starting value, then click **Set**. Push through **Git sharing**. Update collaborators’ clients first so they can read the new fields.
+
+For example, with an existing `dev` environment, share a global language, a development URL and an empty token.
+
+```sh
+uv run curloid var set lang=en --initial
+uv run curloid var set 'baseUrl=http://localhost:8080' --env dev --initial
+uv run curloid var set 'token=' --env dev --initial
+uv run curloid var list --env dev --initial
+```
+
+**Git stores initial values in plain text.** Keep secrets out of them. Existing variables, ordinary `var set` edits and values captured from headers or JSON stay local. A collaborator joining the project gets the empty token. Each person's login updates only their own current token. Pulling a new initial value preserves any local override.
+
+In **Current values**, click **Reset** or run `uv run curloid var unset token --env dev` to use the latest initial value again. To remove only the shared default, use `uv run curloid var unset token --env dev --initial` and push.
 
 ## Switch base URLs by environment
 

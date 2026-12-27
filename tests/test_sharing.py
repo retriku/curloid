@@ -10,7 +10,7 @@ import unittest
 from unittest.mock import patch
 
 from curloid.gui_api import dispatch
-from curloid.models import ValidationError
+from curloid.models import Response, ValidationError
 from curloid.sharing import sync
 from curloid.store import Store
 
@@ -40,6 +40,43 @@ class SharingTests(unittest.TestCase):
         approve(a, "share", remote=remote)
         approve(b, "join", remote=remote)
         return a, b, remote
+
+    def test_share_initials_and_keep_response_values_private(self) -> None:
+        a, b, remote = self.projects()
+        a.create_env("dev")
+        a.set_initial("id", "sample")
+        a.set_initial("token", "global")
+        a.set_initial("token", "", "dev")
+        a.set_initial("cookie", "placeholder", "dev")
+        approve(a, "push")
+        approve(b, "pull")
+        self.assertEqual(b.defaults(None), {"id": "sample", "token": "global"})
+        self.assertEqual(a.defaults(None)["id"], "private-value")
+        b.set_var("token", "private-global")
+        self.assertEqual(b.defaults("dev")["token"], "")
+        with patch("curloid.gui_api.get") as send:
+            send.return_value = Response(200, b'{"token":"private-json"}', (("X-Auth", "private-header"),))
+            _ = dispatch({"action": "send", "url": "https://example.org", "env": "dev",
+                          "captureJson": ["token=$.token"], "captureHeaders": ["cookie=X-Auth"]}, b)
+        self.assertEqual(b.variables("dev"), {"token": "private-json", "cookie": "private-header"})
+        self.assertEqual(sync(b, "status")["state"], "clean")
+        self.assertEqual(dispatch({"action": "var_get", "env": "dev", "key": "token",
+                                   "initial": True}, b), {"value": ""})
+        b.save_message("ping", "hello")
+        approve(b, "push")
+        c = Store(b.path.with_name("c.sqlite3"))
+        approve(c, "join", remote=remote)
+        self.assertEqual(c.defaults("dev"), {"token": "", "cookie": "placeholder", "id": "sample"})
+        _ = dispatch({"action": "var_set", "env": "dev", "key": "token",
+                      "initial": True, "value": "new"}, c)
+        c.unset_var("cookie", "dev", initial=True)
+        approve(c, "push")
+        approve(b, "pull")
+        self.assertEqual(b.variables("dev"), {"token": "private-json", "cookie": "private-header"})
+        _ = dispatch({"action": "var_unset", "env": "dev", "key": "token"}, b)
+        self.assertEqual(b.defaults("dev")["token"], "new")
+        self.assertEqual(b.variable_layers("dev")[0], {"token": "new"})
+        self.assertEqual(sync(b, "status")["state"], "clean")
 
     def test_cli_default_message(self) -> None:
         a, _, remote = self.projects()

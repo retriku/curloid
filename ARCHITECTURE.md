@@ -36,7 +36,7 @@ The arrows show data flow. The [CLI](curloid/__main__.py) and [GUI dispatcher](c
 
 ### Variable resolution
 
-Temporary overrides win over values in the selected environment, which win over global values. An empty string is a value. An explicit override can be used solely by a later WebSocket message. HTTP rejects unused overrides.
+Temporary overrides win over values in the selected environment, which win over global values. Within a scope a local edit or capture wins over the shared initial value. An empty string is a value. An explicit override can be used solely by a later WebSocket message. HTTP rejects unused overrides.
 
 | Destination | Resolver | Behavior |
 | --- | --- | --- |
@@ -82,15 +82,16 @@ See the [CLI and browser walkthrough](README.md#use-an-http-token-in-a-websocket
 | --- | --- | --- |
 | HTTP templates and WS connections | `requests` plus ordered `capture_rules` rows for method, body, headers, captures or message links | `requests/` |
 | Predefined messages | `messages`, referenced by name | `messages/` with original text |
-| Environments | `environments` | `environments/` with names |
-| Global, environment and captured values | `variables` | Excluded |
+| Environments | `environments` | `environments/` with names and optional `initial` maps |
+| Shared initial values | `initial_variables` | `variables/global.json` for globals and the corresponding environment file for scoped keys |
+| Local overrides and response captures | `variables` | Excluded |
 | Project identity, Git link and conflict backup | Project metadata in SQLite | Excluded |
 
 `Store.load_template` returns a `SavedRequest`. A `messages` value of `None` identifies HTTP. An empty list identifies WS with the full project picker. A populated list defines the linked names. The explicit WS marker preserves the empty-list case. Legacy requests without a method rule default to GET. Deleting a message removes its links, while deleting a connection keeps its messages.
 
 [revision.py](curloid/revision.py) exports canonical JSON and validates incoming files, including message references. It restores messages before their connections. [sharing.py](curloid/sharing.py) compares local and remote content against the last shared version. A confirmation binds the reviewed change to the project and revision. If both sides diverge, the user chooses a whole version. Accepting the remote version in a conflict saves one local backup. [git_remote.py](curloid/git_remote.py) handles Git operations against the project's dedicated repository.
 
-**Privacy boundary.** SQLite stores variables in plaintext. Git excludes stored values but includes literal text in templates and messages. Review destinations and placeholders before sending imported templates. Importing alone sends no API request to those destinations.
+**Privacy boundary.** SQLite stores variables in plaintext. Git exports only explicit initial values and literal text in templates and messages. Captures write only to `variables`. Older databases keep all existing values there. Pull and restore replace `initial_variables` while preserving private values. A remote environment deletion is blocked if the environment still has local overrides. Review destinations and placeholders before sending imported templates. Importing alone sends no API request to those destinations.
 
 ## Local browser boundary
 

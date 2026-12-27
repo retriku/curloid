@@ -27,6 +27,7 @@ class Arguments(Request):
     name: str = ""
     dry_run: bool = False
     replace: bool = False
+    initial: bool = False
     port: int = 0
     no_browser: bool = False
     remote: str = ""
@@ -153,6 +154,8 @@ def main() -> None:
     for action in ("set", "list", "unset"):
         command = actions.add_parser(action, allow_abbrev=False)
         _ = command.add_argument("--env", metavar="NAME", help="Use this scope instead of globals")
+        _ = command.add_argument("--initial", action="store_true",
+                                 help="Manage initial values shared in Git. Never use secrets.")
         if action == "set":
             _ = command.add_argument("assignment", metavar="KEY=VALUE")
         elif action == "unset":
@@ -218,11 +221,15 @@ def main() -> None:
                 key, sep, value = args.assignment.partition("=")
                 if not sep:
                     raise ValidationError("Expected KEY=VALUE")
-                store.set_var(key, value, args.env)
+                if args.initial:
+                    store.set_initial(key, value, args.env)
+                else:
+                    store.set_var(key, value, args.env)
             elif args.action == "unset":
-                store.unset_var(args.key, args.env)
+                store.unset_var(args.key, args.env, initial=args.initial)
             else:
-                for key in store.variables(args.env):
+                values = store.variable_layers(args.env)[0] if args.initial else store.variables(args.env)
+                for key in values:
                     print(key)
         else:
             _run(args, store)

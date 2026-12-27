@@ -282,6 +282,14 @@ class Store:
                     key TEXT NOT NULL, value TEXT NOT NULL, PRIMARY KEY(scope, key)
                 )"""
             )
+            # Only explicit initial values enter Git. Legacy values and captures
+            # stay in variables, so upgrading cannot publish existing secrets.
+            _ = db.execute(
+                """CREATE TABLE IF NOT EXISTS initial_variables (
+                    scope TEXT NOT NULL REFERENCES environments(name) ON DELETE CASCADE,
+                    key TEXT NOT NULL, value TEXT NOT NULL, PRIMARY KEY(scope, key)
+                )"""
+            )
             # The empty name is reserved for globals so each key stays unique.
             _ = db.execute("INSERT OR IGNORE INTO environments(name) VALUES ('')")
             yield db
@@ -319,20 +327,42 @@ class Store:
                 ((scope, key, value) for key, value in values.items()),
             )
 
-    def variables(self, env: str | None = None) -> dict[str, str]:
+    def set_initial(self, key: str, value: str, env: str | None = None) -> None:
+        validate_key(key)
+        with self._scopes() as db:
+            _ = db.execute(
+                """INSERT INTO initial_variables(scope, key, value) VALUES (?, ?, ?)
+                   ON CONFLICT(scope, key) DO UPDATE SET value = excluded.value""",
+                (_scope(db, env), key, value),
+            )
+
+    def variable_layers(self, env: str | None = None) -> tuple[dict[str, str], dict[str, str]]:
+        """Return shared initials and private overrides separately for one scope."""
         with self._scopes() as db:
             scope = _scope(db, env)
-            return dict(db.execute(
+            initial = dict[str, str](db.execute(
+                "SELECT key, value FROM initial_variables WHERE scope = ? ORDER BY key", (scope,)
+            ))
+            local = dict[str, str](db.execute(
                 "SELECT key, value FROM variables WHERE scope = ? ORDER BY key", (scope,)
             ))
+            return initial, local
 
-    def unset_var(self, key: str, env: str | None = None) -> None:
+    def variables(self, env: str | None = None) -> dict[str, str]:
+        initial, local = self.variable_layers(env)
+        return dict(sorted((initial | local).items()))
+
+    def unset_var(self, key: str, env: str | None = None, *, initial: bool = False) -> None:
         validate_key(key)
         with self._scopes() as db:
             scope = _scope(db, env)
-            if not db.execute(
-                "DELETE FROM variables WHERE scope = ? AND key = ?", (scope, key)
-            ).rowcount:
+            query = ("DELETE FROM initial_variables WHERE scope = ? AND key = ?" if initial else
+                     "DELETE FROM variables WHERE scope = ? AND key = ?")
+            if not db.execute(query, (scope, key)).rowcount:
+                if not initial and db.execute(
+                    "SELECT 1 FROM initial_variables WHERE scope = ? AND key = ?", (scope, key)
+                ).fetchone():
+                    raise StorageError("Only a shared initial value exists. Use var unset --initial to remove it.")
                 raise StorageError(f"Unknown variable {key!r}")
 
     def defaults(self, env: str | None) -> dict[str, str]:
@@ -354,10 +384,20 @@ class Store:
                         "SELECT 1 FROM sqlite_master WHERE type='table' AND name='variables'"
                     ).fetchone():
                         scope = _scope(db, env)
-                        # Globals sort first, so scoped keys replace them even when empty.
+                        # A scoped initial outranks even a local global. Older
+                        # databases have no initial_variables until the next write.
+                        if db.execute(
+                            "SELECT 1 FROM sqlite_master WHERE type='table' AND name='initial_variables'"
+                        ).fetchone():
+                            return dict(db.execute(
+                                """SELECT key, value FROM (
+                                    SELECT scope, key, value, 0 AS priority FROM initial_variables WHERE scope IN ('', ?)
+                                    UNION ALL
+                                    SELECT scope, key, value, 1 FROM variables WHERE scope IN ('', ?)
+                                ) ORDER BY scope, priority""", (scope, scope)
+                            ))
                         return dict(db.execute(
-                            "SELECT key, value FROM variables WHERE scope IN ('', ?) ORDER BY scope",
-                            (scope,),
+                            "SELECT key, value FROM variables WHERE scope IN ('', ?) ORDER BY scope", (scope,)
                         ))
         except (OSError, sqlite3.Error) as error:
             raise StorageError(f"Cannot read variable defaults: {error}") from None

@@ -344,7 +344,7 @@ async function reviewGit(fields) {
     : "Your local version will replace the entire shared project in a new commit.", "git-warning"));
   panel.append(el("p", op === "unlink" ? "Keep the local project and remote repository. Only the connection will be removed."
     : incoming ? "Review destinations, headers and capture rules. Imported requests can use your private variables when you run them."
-    : "Only saved changes will be shared. Variable values stay local. Check the preview and commit message for embedded secrets."));
+    : "Only saved changes will be shared. Shared initial values are plain text. Captures and local overrides stay private. Check the preview and commit message for embedded secrets."));
   for (const warning of change.warnings) panel.append(el("p", warning, "git-warning"));
   if (change.diff) {
     const diff = el("pre", change.diff, "git-diff");
@@ -431,30 +431,35 @@ async function gitDialog() {
   refreshGit.focus();
 }
 
-async function manage() {
+async function manage(initial = false) {
   notice();
   const env = $("env").value || null;
-  const {keys} = await api("vars", {env});
+  const {keys, shared = [], overridden = []} = await api("vars", {env, initial});
   const scope = el("select");
   scope.setAttribute("aria-label", "Variable scope");
   options(scope, library.environments, "Global", env);
   scope.onchange = guard(() => {
     $("env").value = scope.value;
-    return manage();
+    return manage(initial);
   });
-  const scopes = row(scope);
+  const mode = el("select");
+  mode.setAttribute("aria-label", "Variable values");
+  mode.append(new Option("Current values", "current"), new Option("Shared initial values", "initial"));
+  mode.value = initial ? "initial" : "current";
+  mode.onchange = guard(() => manage(mode.value === "initial"));
+  const scopes = row(scope, mode);
   if (env) scopes.append(button("Delete environment", async () => {
     if (!confirm("Delete " + env + " and all its variables?")) return;
     await api("env_delete", {name: env});
     await refresh("");
-    await manage();
+    await manage(initial);
   }, "icon danger", "trash"));
   const newEnv = input("Environment name");
   const create = button("Create", async () => {
     const name = newEnv.value.trim();
     await api("env_create", {name});
     await refresh(name);
-    await manage();
+    await manage(initial);
   }, "", "plus");
   const key = input("Variable name"), value = input("Value", "", "textarea");
   value.rows = 1;
@@ -462,19 +467,25 @@ async function manage() {
   key.oninput = value.oninput = () => { editId++; };
   const set = button("Set", async () => {
     const name = key.value.trim();
-    if (keys.includes(name) && !confirm("Replace the value of " + name + "?")) return;
-    await api("var_set", {env, key: name, value: value.value});
-    await manage();
+    if (initial && !confirm("Save " + name + " as a shared initial value? Anyone with repository access can read it after you push.")) return;
+    if (!initial && keys.includes(name) && !confirm("Replace the value of " + name + "?")) return;
+    await api("var_set", {env, initial, key: name, value: value.value});
+    await manage(initial);
   }, "primary");
   dialog("Manage variables", scopes, row(newEnv, create),
-    el("p", "Environment values override global values. Show or edit a value to see it in plain text."),
+    el("p", initial
+      ? "Git shares these values in plain text. Use an empty value for tokens. Captures stay local."
+      : "Edits and captures stay local. Reset removes the local override and restores the shared initial value."),
     row(key, value, set));
   for (const name of keys) {
     const details = el("div", "", "key");
     const saved = el("div", "", "saved-value");
     saved.hidden = true;
-    details.append(el("span", name), saved);
-    const loadValue = () => api("var_get", {env, key: name});
+    const reset = !initial && overridden.includes(name);
+    details.append(el("span", name));
+    if (!initial && shared.includes(name)) details.append(el("small", reset ? "Local override" : "Shared initial"));
+    details.append(saved);
+    const loadValue = () => api("var_get", {env, initial, key: name});
     const toggle = button("Show", async () => {
       if (saved.hidden) {
         toggle.disabled = true;
@@ -501,17 +512,21 @@ async function manage() {
       value.focus();
       value.select();
     });
-    const line = row(details, toggle, edit, button("Remove " + name, async () => {
-      if (!confirm("Remove " + name + " from " + (env || "Global") + "?")) return;
-      await api("var_unset", {env, key: name});
-      await manage();
-    }, "icon danger", "trash"));
+    const line = row(details, toggle, edit);
+    if (initial || reset || !shared.includes(name)) {
+      line.append(button(reset ? "Reset" : "Remove " + name, async () => {
+        const action = reset ? "Reset to the shared initial value for " : initial ? "Remove shared initial value for " : "Remove ";
+        if (!confirm(action + name + " in " + (env || "Global") + "?")) return;
+        await api("var_unset", {env, initial, key: name});
+        await manage(initial);
+      }, reset ? "" : "icon danger", reset ? "" : "trash"));
+    }
     line.setAttribute("role", "group");
     line.setAttribute("aria-label", name);
     $("modalBody").append(line);
   }
 }
-$("manage").onclick = guard(manage);
+$("manage").onclick = guard(() => manage());
 
 function updateMessagePicker() {
   const count = linkedMessages.length;

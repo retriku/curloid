@@ -266,6 +266,21 @@ class WorkflowTest(unittest.TestCase):
         self.assertEqual(self.server.targets, ["/plain?x=1", "/missing"])
         self.assertFalse(self.db.exists())
 
+    def test_shared_initial_cli(self):
+        _ = self.cli("env", "create", "dev")
+        _ = self.cli("var", "set", "id=global", "--initial")
+        _ = self.cli("var", "set", "id=first", "--env", "dev", "--initial")
+        _ = self.cli("var", "set", "id=local", "--env", "dev")
+        _ = self.cli("var", "set", "private=secret", "--env", "dev")
+        self.assertEqual(self.cli("var", "list", "--env", "dev", "--initial").stdout, b"id\n")
+        args = ("run", self.base + "/{id}", "--env", "dev")
+        _ = self.cli(*args)
+        _ = self.cli("var", "unset", "id", "--env", "dev")
+        _ = self.cli(*args)
+        _ = self.cli("var", "unset", "id", "--env", "dev", "--initial")
+        _ = self.cli(*args)
+        self.assertEqual(self.server.targets, ["/local", "/first", "/global"])
+
     def test_environment_overrides_and_fallback(self):
         template = self.base + "/users/{id}?lang={lang}"
         _ = self.cli("save", "user", template)

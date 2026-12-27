@@ -199,19 +199,30 @@ def _dispatch(action: str, data: Data, store: Store) -> Data:
     if action in ("ws_poll", "ws_send", "ws_close"):
         from .gui_ws import sessions
         return sessions.dispatch(data, store)
-    if action == "vars":
-        return {"keys": list(store.variables(_environment(data)))}
-    if action == "var_get":
+    if action in ("vars", "var_get", "var_set", "var_unset"):
+        env = _environment(data)
+        initial = data.get("initial", False)
+        if not isinstance(initial, bool):
+            raise ValidationError("Expected a boolean initial flag")
+        if action in ("vars", "var_get"):
+            shared, local = store.variable_layers(env)
+            values = shared if initial else shared | local
+            if action == "vars":
+                result: Data = {"keys": sorted(values)}
+                if shared:
+                    result.update(shared=list(shared), overridden=sorted(shared.keys() & local.keys()))
+                return result
+            key = _text(data, "key")
+            if key not in values:
+                raise ValidationError("Variable not found in this scope")
+            return {"value": values[key]}
         key = _text(data, "key")
-        values = store.variables(_environment(data))
-        if key not in values:
-            raise ValidationError("Variable not found in this scope")
-        return {"value": values[key]}
-    if action == "var_set":
-        store.set_var(_text(data, "key"), _text(data, "value"), _environment(data))
-        return {}
-    if action == "var_unset":
-        store.unset_var(_text(data, "key"), _environment(data))
+        if action == "var_unset":
+            store.unset_var(key, env, initial=initial)
+        elif initial:
+            store.set_initial(key, _text(data, "value"), env)
+        else:
+            store.set_var(key, _text(data, "value"), env)
         return {}
 
     name = _text(data, "name")

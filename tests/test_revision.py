@@ -34,6 +34,33 @@ class RevisionTest(unittest.TestCase):
         with self.dest.transaction() as db:
             apply(db, files)
 
+    def test_legacy_values_remain_private_after_upgrade(self) -> None:
+        self.source.create_env("dev")
+        self.source.set_var("token", "legacy-secret", "dev")
+        with self.source.transaction() as db:
+            _ = db.execute("DROP TABLE initial_variables")
+        self.assertEqual(self.source.defaults("dev"), {"token": "legacy-secret"})
+        before = self.snapshot(self.source)
+        self.assertEqual(json.loads(before["environments/dev.json"]), {"name": "dev"})
+        self.source.set_initial("token", "", "dev")
+        after = self.snapshot(self.source)
+        self.assertNotIn("legacy-secret", str(after))
+        self.assertEqual(self.source.defaults("dev")["token"], "legacy-secret")
+        self.restore(after)
+        self.assertEqual(self.dest.defaults("dev")["token"], "")
+        self.restore(before)
+        self.assertEqual(self.dest.defaults("dev"), {})
+
+    def test_invalid_shared_variables(self) -> None:
+        self.source.set_initial("token", "")
+        files = self.snapshot(self.source)
+        for initial in ({}, {"bad key": "x"}, {"token": 4}, ["token"], None):
+            with self.subTest(initial=initial), self.assertRaises(ValidationError):
+                files["variables/global.json"] = json.dumps(
+                    {"name": "global", "initial": initial}, sort_keys=True, indent=2
+                ) + "\n"
+                validate(files)
+
     def test_round_trip_templates_without_private_data(self) -> None:
         self.source.save("users", "{baseUrl}/users/{id}", headers=["tag=ETag"],
                          paths=["token=$.token"], request_headers=[

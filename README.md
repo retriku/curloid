@@ -59,6 +59,8 @@ The default `curloid_project` and custom database files are protected from both 
 
 Use one **dedicated, initially empty repository** per project. Create it without a README, license or other files. Give collaborators access through GitHub, GitLab or your Git host. Contributors need permission to push to `main`. Git is optional for local projects.
 
+When joining an existing Curloid repository, the root of `main` must contain `curloid.json`. Curloid also accepts regular, non-executable `.gitignore` and `.gitlab-ci.yml` files at the root. It leaves them out of the local project and preserves them unchanged on push. Other unrelated files still block sync. Review the GitLab pipeline before pushing, since a push can trigger CI.
+
 Install Git 2.29 or newer and configure your Git author name and email globally. Use an SSH key available to your agent with the host already trusted, or an HTTPS credential helper that works without prompting. Never put passwords or access tokens in the URL. You can also use an absolute path to a **trusted** local bare Git repository. Its server hooks may run as your user.
 
 1. In **Project → Git sharing…**, choose **Share this project**, enter the remote and review the outgoing files. Confirm to create the first commit.

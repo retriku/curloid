@@ -68,9 +68,31 @@ class GitRemoteTest(unittest.TestCase):
             self.assertEqual(fresh.read(second), {"curloid.json": _FILES["curloid.json"]})
             self.assertEqual(fresh.history(), [second[:12] + " Delete message", first[:12] + " Share a project"])
 
+    def test_gitlab_metadata_stays_in_git_across_updates(self) -> None:
+        def git(*args: str, data: bytes = b"") -> bytes:
+            return subprocess.check_output(["git", "-C", self.repo, *args], input=data).strip()
+
+        with Remote(self.repo) as remote:
+            first = remote.push(_FILES, "Share")
+        entries = git("ls-tree", first).splitlines()
+        for name in (b".gitignore", b".gitlab-ci.yml"):
+            oid = git("hash-object", "-w", "--stdin", data=b"# " + name + b"\r\n")
+            entries.append(b"100644 blob " + oid + b"\t" + name)
+        tree = git("mktree", data=b"\n".join(entries) + b"\n")
+        parent = git("commit-tree", tree.decode(), "-p", first, data=b"Add GitLab files").decode()
+        _ = git("update-ref", "refs/heads/main", parent)
+        with Remote(self.repo) as remote:
+            self.assertEqual(remote.read(remote.head), _FILES)
+            self.assertEqual(remote.read(first), _FILES)
+            updated = {"curloid.json": _FILES["curloid.json"]}
+            head = remote.push(updated, "Delete message")
+            self.assertEqual(remote.read(head), updated)
+        self.assertEqual(git("diff", "--name-only", parent, head), b"messages/hi.json")
+
     def test_invalid_input_never_publishes(self) -> None:
         with Remote(self.repo) as remote:
-            for name in ("../escape", "requests/.git/config", "messages/../../x.json", "README.md"):
+            for name in ("../escape", "requests/.git/config", "messages/../../x.json", "README.md",
+                         ".gitignore", ".gitlab-ci.yml", "requests/.gitignore"):
                 with self.assertRaises(ValidationError):
                     _ = remote.push({**_FILES, name: "text"}, "Bad name")
             with self.assertRaises(ValidationError):

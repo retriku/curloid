@@ -14,6 +14,8 @@ _REPO = r"[a-zA-Z0-9_.-]+(?:/[a-zA-Z0-9_.-]+)*/?"
 _FILE = re.compile(r"curloid\.json|(?:requests|messages|environments)/[a-zA-Z0-9_-]{1,100}\.json")
 _SHA = re.compile(r"[0-9a-f]{40}")
 _MAIN = "refs/heads/main"
+# Preserve these root files as Git objects. They never enter a project revision.
+_METADATA = frozenset({".gitignore", ".gitlab-ci.yml"})
 
 
 def protocol(url: str) -> str:
@@ -34,8 +36,8 @@ def protocol(url: str) -> str:
     raise ValidationError("Use an HTTPS or SSH Git URL without credentials, or an absolute bare repository path.")
 
 
-def _check_file(name: str, size: int, total: int) -> None:
-    if not _FILE.fullmatch(name):
+def _check_file(name: str, size: int, total: int, *, remote: bool = False) -> None:
+    if not _FILE.fullmatch(name) and not (remote and name in _METADATA):
         raise ValidationError("Unexpected file in shared project. Use a dedicated Curloid repository.")
     if size > MAX_FILE_BYTES or total > MAX_TOTAL_BYTES:
         raise ValidationError("Shared project exceeds the file or project size limit.")
@@ -122,9 +124,7 @@ class Remote:
         return ["".join(c for c in line if c.isprintable())[:240]
                 for line in raw.decode("utf-8", "replace").splitlines()]
 
-    def read(self, sha: str) -> dict[str, str]:
-        if not sha:
-            return {}
+    def _entries(self, sha: str) -> list[tuple[str, bytes, int]]:
         if not _SHA.fullmatch(sha):
             raise ValidationError("Expected a complete Git commit ID.")
         # Inspect the full tree before reading any blob. Reject links, executables,
@@ -132,7 +132,6 @@ class Remote:
         entries = self._git("ls-tree", "-rlz", sha).rstrip(b"\0").split(b"\0")
         if len(entries) > MAX_FILES:
             raise ValidationError("Too many files in shared project.")
-        files: dict[str, str] = {}
         blobs: list[tuple[str, bytes, int]] = []
         total = 0
         for line in entries:
@@ -142,8 +141,16 @@ class Remote:
             name = match[3].decode("ascii")
             size = int(match[2])
             total += size
-            _check_file(name, size, total)
+            _check_file(name, size, total, remote=True)
             blobs.append((name, match[1], size))
+        return blobs
+
+    def read(self, sha: str) -> dict[str, str]:
+        if not sha:
+            return {}
+        blobs = [entry for entry in self._entries(sha) if entry[0] not in _METADATA]
+        files: dict[str, str] = {}
+        total = sum(size for _, _, size in blobs)
         raw = self._git("cat-file", "--batch", data=b"".join(oid + b"\n" for _, oid, _ in blobs),
                         limit=total + 80 * len(blobs))
         pos = 0
@@ -162,8 +169,12 @@ class Remote:
     def _tree(self, files: dict[str, str]) -> str:
         if "curloid.json" not in files or len(files) > MAX_FILES:
             raise ValidationError("Invalid project manifest or file count.")
+        # Always use the current parent, even if a historical revision was read.
+        retained = [entry for entry in self._entries(self.head) if entry[0] in _METADATA] if self.head else []
+        if len(files) + len(retained) > MAX_FILES:
+            raise ValidationError("Too many files in shared project.")
         paths: list[str] = []
-        total = 0
+        total = sum(size for _, _, size in retained)
         try:
             # Only numeric temporary names reach the filesystem. Git receives the
             # logical names as index records, without applying checkout filters.
@@ -179,6 +190,7 @@ class Remote:
         hashes = self._git("hash-object", "-w", "--no-filters", "--stdin-paths",
                            data="".join(p + "\n" for p in paths).encode()).decode("ascii").splitlines()
         records = "".join(f"100644 {oid}\t{name}\0" for name, oid in zip(files, hashes, strict=True))
+        records += "".join(f"100644 {oid.decode('ascii')}\t{name}\0" for name, oid, _ in retained)
         _ = self._git("read-tree", "--empty")
         _ = self._git("update-index", "-z", "--index-info", data=records.encode())
         return self._git("write-tree").decode("ascii").strip()

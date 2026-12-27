@@ -50,7 +50,7 @@ def _run(args: Arguments, store: Store) -> None:
             raise TransportError(
                 "WebSocket support requires websockets. Run uv sync --locked and use uv run curloid ws"
             ) from None
-        run_session(url, resolved_headers, args.timeout, store, request.messages)
+        run_session(url, resolved_headers, args.timeout, store, request.messages, env=args.env, overrides=args.var)
         return
     if request.payload is None:
         response = get(url, timeout=args.timeout, headers=resolved_headers)
@@ -90,7 +90,8 @@ def main() -> None:
     _ = source.add_argument("--saved", metavar="NAME", help="Use a saved template")
     ws = commands.add_parser(
         "ws", allow_abbrev=False, help="Open a WebSocket session",
-        epilog="Type text, /send NAME, /list, /headers, /help or /quit. Incoming messages appear immediately.",
+        epilog="Type literal text, /send NAME, /list, /headers, /help or /quit. " +
+               "/send expands {variables} from --var, the selected environment and globals.",
     )
     ws_source = ws.add_mutually_exclusive_group(required=True)
     _ = ws_source.add_argument("url", metavar="URL", nargs="?", help="ws:// or wss:// URL template")
@@ -103,7 +104,7 @@ def main() -> None:
         _ = command.add_argument("--dry-run", action="store_true", help="Print the URL without sending")
     message = commands.add_parser("message", allow_abbrev=False, help="Manage WebSocket text messages")
     actions = message.add_subparsers(dest="action", required=True)
-    save_message = actions.add_parser("save", allow_abbrev=False, help="Save a reusable text or JSON payload")
+    save_message = actions.add_parser("save", allow_abbrev=False, help="Save text or JSON with {variables} in string values")
     _ = save_message.add_argument("name", metavar="NAME")
     _ = save_message.add_argument("text", metavar="TEXT")
     _ = save_message.add_argument("--replace", action="store_true", help="Overwrite an existing message")

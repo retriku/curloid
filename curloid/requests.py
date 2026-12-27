@@ -8,7 +8,7 @@ from .headers import header_keys, parse_headers, resolve_headers
 from .http_client import validate_timeout
 from .models import BODY_METHODS, PostBody, ValidationError
 from .store import Store
-from .templates import placeholders, resolve, validate
+from .templates import placeholders, resolve, validate, validate_key
 from .ws_headers import protocols, validate_ws_headers
 
 
@@ -78,17 +78,22 @@ def save_request(args: Request, store: Store, name: str, replace: bool) -> None:
                request_headers=args.header, post_body=body)
 
 
-def prepare(args: Request, store: Store, *, websocket: bool = False) -> Prepared:
-    validate_timeout(args.timeout)
+def parse_overrides(assignments: list[str]) -> dict[str, str]:
     values: dict[str, str] = {}
-    for assignment in args.var:
+    for assignment in assignments:
         name, sep, value = assignment.partition("=")
         if not name or not sep:
             raise ValidationError("Expected --var NAME=VALUE")
+        validate_key(name)
         if name in values:
             raise ValidationError(f"Duplicate variable: {name}")
         values[name] = value
+    return values
 
+
+def prepare(args: Request, store: Store, *, websocket: bool = False) -> Prepared:
+    validate_timeout(args.timeout)
+    values = parse_overrides(args.var)
     template = args.url
     outgoing = parse_headers(args.header)
     headers, paths = args.capture_header, args.capture_json
@@ -120,8 +125,9 @@ def prepare(args: Request, store: Store, *, websocket: bool = False) -> Prepared
     if args.env is not None or missing:
         defaults = store.defaults(args.env)
         values.update({key: defaults[key] for key in missing if key in defaults})
-    # Preserve URL errors for overrides unused by any part of the request.
-    url_values = {k: v for k, v in values.items() if k in url_keys or k not in other_keys}
+    # WebSocket overrides may be intended only for messages sent after opening.
+    # Keep rejecting unused overrides on HTTP requests.
+    url_values = {k: v for k, v in values.items() if k in url_keys or (not websocket and k not in other_keys)}
     url = resolve(template, url_values, websocket=websocket)
     resolved_headers = resolve_headers(outgoing, values)
     if websocket:

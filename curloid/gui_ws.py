@@ -12,6 +12,7 @@ from typing import Protocol
 from .models import TransportError, ValidationError
 from .store import Store
 from .ws_headers import automatic_headers, handshake
+from .ws_message import render_message
 
 
 class _Socket(Protocol):
@@ -24,6 +25,8 @@ class _Socket(Protocol):
 class _Session:
     socket: _Socket
     database: Path
+    env: str | None
+    overrides: list[str] = field(repr=False)
     touched: float = field(default_factory=time.monotonic)
     reading: threading.Lock = field(default_factory=threading.Lock)
 
@@ -50,7 +53,8 @@ class Sessions:
         for item in items:
             item.socket.close()
 
-    def open(self, url: str, headers: dict[str, str], timeout: float, database: Path) -> dict[str, object]:
+    def open(self, url: str, headers: dict[str, str], timeout: float, database: Path, *,
+             env: str | None, overrides: list[str]) -> dict[str, object]:
         try:
             from websockets.sync.client import connect
             from websockets.exceptions import WebSocketException
@@ -66,7 +70,7 @@ class Sessions:
             raise TransportError("WebSocket connection failed") from None
         key = secrets.token_urlsafe(24)
         with self._lock:
-            self._active[key] = _Session(socket, database)
+            self._active[key] = _Session(socket, database, env, overrides.copy())
             self._schedule()
         sent = socket.request.headers.raw_items() if socket.request is not None else ()
         return {"session": key, "automaticHeaders": automatic_headers(sent, extra),
@@ -95,6 +99,11 @@ class Sessions:
                 text = data.get("text")
                 if not isinstance(text, str):
                     raise ValidationError("Expected text to send")
+                template = data.get("template", False)
+                if not isinstance(template, bool):
+                    raise ValidationError("Expected a boolean template flag")
+                if template:
+                    text = render_message(text, store, item.env, item.overrides)
                 item.socket.send(text)
                 return {"sent": True}
             if action != "ws_poll":

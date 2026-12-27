@@ -565,7 +565,8 @@ async function messageDialog(original = "", link = false) {
     closeDialog();
     await refresh();
   }, "primary"));
-  dialog(original ? "Edit message" : "New message", labeled("Name", name), labeled("Text", text), actions);
+  dialog(original ? "Edit message" : "New message", labeled("Name", name), labeled("Text", text),
+    el("p", 'Use {token} in text or JSON string values, such as "Bearer {token}". Curloid fills in variables when you send the message. Keep secrets out of saved text.'), actions);
   name.focus();
 }
 $("newMessage").onclick = guard(() => messageDialog());
@@ -883,20 +884,32 @@ async function receive(key) {
 
 $("savedMessage").onchange = guard(async () => {
   const name = $("savedMessage").value;
-  const text = name ? (await api("message_load", {name})).text : "";
-  if ($("savedMessage").value === name) $("draft").value = text;
+  // Avoid interpreting an earlier manual draft as a template while loading.
+  $("draft").value = "";
+  if (!name) return;
+  one(".composer").inert = true;
+  try {
+    const {text} = await api("message_load", {name});
+    if ($("savedMessage").value === name) $("draft").value = text;
+  } catch (error) {
+    $("savedMessage").value = "";
+    throw error;
+  } finally {
+    one(".composer").inert = false;
+  }
 });
 
 $("transmit").onclick = guard(async () => {
-  const text = $("draft").value, key = session;
+  const text = $("draft").value, key = session, name = $("savedMessage").value;
   if (!key) return;
+  notice();
   $("transmit").disabled = true;
   try {
-    const result = await api("ws_send", {session: key, text});
+    const result = await api("ws_send", {session: key, text, template: !!name});
     if (key !== session) return;
     if (!result.sent) return endSession(true);
     logMessage(text, true);
-    if ($("draft").value === text) {
+    if ($("draft").value === text && $("savedMessage").value === name) {
       $("draft").value = "";
       $("savedMessage").value = "";
     }

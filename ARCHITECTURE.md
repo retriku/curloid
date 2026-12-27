@@ -18,7 +18,7 @@ flowchart TD
     Decode -->|2xx with capture rules| Capture["capture.py"]
     Capture -->|write all targets together| Store
     WS -->|predefined message| Render["ws_message.py"]
-    Render -->|read current defaults| Store
+    Store -->|current defaults| Render
     Render -->|resolved text| WS
     Store <-->|export or apply| Revision["revision.py"]
     Revision <--> Sync["sharing.py and git_remote.py"]
@@ -32,7 +32,7 @@ The arrows show data flow. The [CLI](curloid/__main__.py) and [GUI dispatcher](c
 1. **Select storage.** [projects.py](curloid/projects.py) resolves `--project` or `--db`. Without either, `CURLOID_DB` takes precedence over the default project. Each named project has its own SQLite file. See [project paths and switching](README.md#projects).
 2. **Build a request.** CLI arguments and GUI fields feed the `Request` model in [requests.py](curloid/requests.py). The CLI can pass a saved name to `prepare`. The GUI loads a template into editable fields first, so an unsaved change can be sent without overwriting the saved version.
 3. **Save or prepare.** `save_request` validates and stores the original template offline. `prepare` resolves values for one execution and returns `Prepared` with the method, URL, headers, optional payload, capture rules and message links. A CLI header override replaces a saved header by case-insensitive name before variable lookup.
-4. **Preview or execute.** CLI `--dry-run` and GUI preview return only the resolved URL. They validate the request or handshake without opening a socket. Predefined messages are evaluated later, so a successful preview says nothing about missing message variables.
+4. **Preview or execute.** CLI `--dry-run` and GUI preview return only the resolved URL. They validate the request or WebSocket handshake inputs locally. Only a live connection can verify server acceptance. Predefined messages are evaluated later, so a successful preview says nothing about missing message variables.
 
 ### Variable resolution
 

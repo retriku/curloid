@@ -468,9 +468,9 @@ You can also vary just the scheme in `{scheme}://example.org` or just the port i
 
 ## URL variables
 
-- Use an absolute HTTP or HTTPS URL. Use placeholders for the scheme, host, port, path or query values. Keep query keys and fragments fixed.
+- Use an absolute URL with `http://` or `https://` for HTTP and `ws://` or `wss://` for WebSockets. Use placeholders for the scheme, host, port, path or query values. Keep query keys and HTTP fragments fixed. WebSocket URLs cannot contain fragments.
 - Start names with an ASCII letter or underscore. Subsequent characters may also include digits and hyphens.
-- Supply each override once with `--var 'name=value'`, even for repeated placeholders. Duplicate or unexpected overrides produce errors. Unrelated stored values are ignored.
+- Supply each override once with `--var 'name=value'`, even for repeated placeholders. Duplicate overrides produce errors. HTTP rejects unused overrides. WebSockets allow overrides used only by predefined messages. Unrelated stored values are ignored.
 - Pass raw values. Existing percent escapes in the template stay intact. Quote the template so your shell preserves braces and ampersands.
 - Avoid secrets in URLs. Previews and shell history can reveal them. Embedded credentials are rejected.
 
